@@ -560,12 +560,20 @@ export class RemoteGate {
     this.deps.send(s.peer.identity, msg);
   }
 
-  /** O compartilhamento mudou: parou, trocou de fonte ou de monitor → a sessão cai. */
+  /**
+   * O compartilhamento mudou. Parou, virou janela ou trocou de publicação → a
+   * sessão cai. Mesma publicação com outro monitor (a pessoa trocou a tela no
+   * ar, sem parar) → a sessão segue no monitor novo; o que estava apertado é
+   * solto antes, para nada ficar preso no monitor de antes.
+   */
   shareChanged(): void {
     const share = this.deps.share();
     const s = this.session;
     if (s && (!share || share.kind !== "screen" || share.trackSid !== s.trackSid || !share.physical)) {
       this.end("share-ended");
+    } else if (s && share?.physical && !sameRect(s.display, share.physical)) {
+      this.releaseAll(s);
+      s.display = share.physical;
     }
     if (this.pending && (!share || share.kind !== "screen")) {
       const p = this.pending;
@@ -623,4 +631,8 @@ export class RemoteGate {
 
 function isRelease(ev: InputEvent): boolean {
   return ev.t === "release" || ((ev.t === "button" || ev.t === "key") && !ev.down);
+}
+
+function sameRect(a: Rect, b: Rect): boolean {
+  return a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h;
 }

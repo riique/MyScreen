@@ -272,6 +272,8 @@ export interface DesktopBridge {
   };
   capture: {
     list(): Promise<CaptureSource[]>;
+    /** Só os monitores, sem miniatura (leve, para consultar com a tela no ar). */
+    screens(): Promise<CaptureSource[]>;
     select(id: string, options: { loopbackAudio: boolean }): Promise<void>;
   };
   audio: {

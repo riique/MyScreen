@@ -1,6 +1,8 @@
 import {
   Archive,
   ArrowLeft,
+  Check,
+  Copy,
   Download,
   FileText,
   History,
@@ -1004,14 +1006,22 @@ function Attachment({ file, onOpenImage }: { file: File; onOpenImage: (url: stri
   const name = file.name || "arquivo";
   if (kind === "image") {
     return (
-      <button
-        type="button"
-        onClick={() => onOpenImage(url, name)}
-        title={`${name} — clique para ampliar`}
-        className="block max-w-full self-start overflow-hidden border border-rule bg-band [border-radius:var(--radius-cell)]"
-      >
-        <img src={url} alt={name} className="block max-h-60 max-w-full object-contain" draggable={false} />
-      </button>
+      <div className="group/img relative max-w-full self-start">
+        <button
+          type="button"
+          onClick={() => onOpenImage(url, name)}
+          title={`${name} — clique para ampliar`}
+          className="block max-w-full overflow-hidden border border-rule bg-band [border-radius:var(--radius-cell)]"
+        >
+          <img src={url} alt={name} className="block max-h-60 max-w-full object-contain" draggable={false} />
+        </button>
+        <CopyImageButton
+          source={file}
+          name={name}
+          variant="overlay"
+          className="absolute top-1.5 right-1.5 opacity-0 transition-opacity group-focus-within/img:opacity-100 group-hover/img:opacity-100 [@media(hover:none)]:opacity-100"
+        />
+      </div>
     );
   }
   if (kind === "video") {
@@ -1082,6 +1092,95 @@ function PendingFile({ file, onRemove }: { file: File; onRemove: () => void }) {
   );
 }
 
+/**
+ * A área de transferência do Chromium só aceita imagem em PNG: JPEG, WebP e
+ * GIF passam por um canvas antes (o GIF vai como o primeiro quadro).
+ */
+async function copyImageToClipboard(source: Blob | string): Promise<void> {
+  const blob = typeof source === "string" ? await (await fetch(source)).blob() : source;
+  let png = blob;
+  if (blob.type !== "image/png") {
+    const bitmap = await createImageBitmap(blob);
+    try {
+      const canvas = document.createElement("canvas");
+      canvas.width = bitmap.width;
+      canvas.height = bitmap.height;
+      const context = canvas.getContext("2d");
+      if (!context) throw new Error("canvas indisponível");
+      context.drawImage(bitmap, 0, 0);
+      png = await new Promise<Blob>((resolve, reject) =>
+        canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("falha ao converter a imagem"))), "image/png"),
+      );
+    } finally {
+      bitmap.close();
+    }
+  }
+  if (!navigator.clipboard?.write) throw new Error("área de transferência indisponível");
+  await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
+}
+
+/** Copia a imagem para colar em outro lugar (Discord, Paint, outro chat). */
+function CopyImageButton({
+  source,
+  name,
+  variant,
+  className,
+}: {
+  source: Blob | string;
+  name: string;
+  variant: "overlay" | "viewer";
+  className?: string;
+}) {
+  const [state, setState] = useState<"idle" | "copied" | "error">("idle");
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
+
+  async function copy() {
+    try {
+      await copyImageToClipboard(source);
+      setState("copied");
+    } catch (error) {
+      console.error("Falha ao copiar a imagem:", error);
+      setState("error");
+    }
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => setState("idle"), 2000);
+  }
+
+  const label = state === "copied" ? "Copiada" : state === "error" ? "Falhou" : "Copiar";
+  const icon =
+    state === "copied" ? <Check size={14} strokeWidth={2} aria-hidden /> : <Copy size={14} strokeWidth={1.75} aria-hidden />;
+
+  if (variant === "overlay") {
+    return (
+      <button
+        type="button"
+        onClick={() => void copy()}
+        aria-label={`Copiar ${name}`}
+        title={state === "idle" ? "Copiar imagem" : label}
+        className={cn(
+          "flex h-7 items-center gap-1 rounded-md bg-black/60 px-2 text-[0.75rem] font-medium text-white backdrop-blur-sm transition-colors hover:bg-black/80",
+          className,
+          state !== "idle" && "!opacity-100",
+        )}
+      >
+        {icon}
+        {state === "idle" ? null : <span>{label}</span>}
+      </button>
+    );
+  }
+  return (
+    <button
+      type="button"
+      onClick={() => void copy()}
+      className="inline-flex items-center gap-1.5 rounded-md bg-white/15 px-3 py-1.5 text-[0.8125rem] font-medium text-white transition-colors hover:bg-white/25"
+    >
+      {icon}
+      {label}
+    </button>
+  );
+}
+
 /** Imagem grande sobre a sala; Esc ou clique fora fecha. */
 function ImageViewer({ url, name, onClose }: { url: string; name: string; onClose: () => void }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -1116,6 +1215,7 @@ function ImageViewer({ url, name, onClose }: { url: string; name: string; onClos
           <Download size={14} strokeWidth={1.75} aria-hidden />
           Salvar
         </a>
+        <CopyImageButton source={url} name={name} variant="viewer" />
         <button
           type="button"
           onClick={onClose}

@@ -20,6 +20,7 @@ import {
   ConnectionState,
   DisconnectReason,
   LocalAudioTrack,
+  LocalVideoTrack,
   ParticipantEvent,
   RemoteTrackPublication,
   RoomEvent,
@@ -34,7 +35,7 @@ import {
   type ScreenShareCaptureOptions,
   type TrackPublishOptions,
 } from "livekit-client";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { AudioCapabilities, CaptureSource, SystemAudioMode } from "@shared/ipc";
 import {
   CAMERA_BITRATE,
@@ -45,6 +46,17 @@ import {
   type MediaPrefs,
 } from "@shared/media";
 import { ATTR_UAC, ATTR_UNATTENDED, ATTR_VERSION, RC_VERSION } from "@shared/remote/protocol";
+import {
+  ATTR_SHARE_SCREENS,
+  TOPIC_SHARE_SWITCH,
+  canSwitchTo,
+  encodeShareScreens,
+  encodeSwitchRequest,
+  parseShareScreens,
+  parseSwitchRequest,
+  screenKey,
+  type ShareScreensInfo,
+} from "@shared/shareScreens";
 import { ChatSidebar } from "./ChatSidebar";
 import { useRoomChat } from "./useRoomChat";
 import { MediaControls } from "./MediaControls";
@@ -52,6 +64,7 @@ import { ParticipantsList } from "./ParticipantsList";
 import { ParticipantVolume, applySavedVolume } from "./ParticipantVolume";
 import { SettingsModal, type MediaSettings } from "./SettingsModal";
 import { ShareDialog } from "./ShareDialog";
+import { ShareScreensControl } from "./ShareScreensControl";
 import { SystemAudioControl } from "./SystemAudioControl";
 import { TrackStatsDropdown } from "./TrackStatsDropdown";
 import { AdminAccessDialog } from "./remote/AdminAccessDialog";
@@ -73,8 +86,10 @@ import { useRecording } from "./recording/useRecording";
 import { writeMediaPrefs } from "@/lib/storage";
 import {
   readCapture,
+  readScreenLocks,
   readSystemAudio,
   writeCapture,
+  writeScreenLocks,
   writeSystemAudio,
   type CaptureSettings,
   type SystemAudioPrefs,
@@ -93,7 +108,10 @@ import {
   ExternalLink,
   KeyRound,
   Link2,
+  LoaderCircle,
+  Lock,
   Maximize2,
+  Monitor,
   MessageSquare,
   MicOff,
   MonitorUp,
@@ -312,7 +330,17 @@ function ConferenceStage({
   // Espelho síncrono: dois ajustes seguidos não podem partir do mesmo estado velho.
   const settingsRef = useRef<MediaSettings>(settings);
   const [capture, setCapture] = useState<CaptureSettings>(readCapture);
+  const captureRef = useRef(capture);
+  captureRef.current = capture;
   const [audioPrefs, setAudioPrefs] = useState<SystemAudioPrefs>(readSystemAudio);
+  const audioPrefsRef = useRef(audioPrefs);
+  audioPrefsRef.current = audioPrefs;
+  // O que está no ar agora (para trocar de monitor sem parar) e os monitores do PC.
+  const [sharedSource, setSharedSource] = useState<CaptureSource | null>(null);
+  const [screens, setScreens] = useState<CaptureSource[]>([]);
+  const [lockedScreens, setLockedScreens] = useState<string[]>(readScreenLocks);
+  const [switching, setSwitching] = useState(false);
+  const switchingRef = useRef(false);
   const [audioCaps, setAudioCaps] = useState<AudioCapabilities | null>(null);
 
   const [panel, setPanel] = useState<Panel | null>(null);
@@ -460,6 +488,7 @@ function ConferenceStage({
   const endSharing = useCallback(() => {
     stopSystemAudio();
     setHostShare(null);
+    setSharedSource(null);
     window.myscreen.room.setSharing({
       active: false,
       kind: null,
@@ -504,7 +533,10 @@ function ConferenceStage({
 
   useEffect(() => {
     function onQuality(quality: ConnectionQuality, participant: Participant) {
-      if (participant.isLocal && quality === ConnectionQuality.Poor) setUnstableConnection(true);
+      // Segue a rede: aparece com ela ruim e some sozinho quando melhora.
+      if (participant.isLocal) {
+        setUnstableConnection(quality === ConnectionQuality.Poor || quality === ConnectionQuality.Lost);
+      }
     }
     function onAudioPlayback(playing: boolean) {
       setAudioBlocked(!playing);
@@ -582,6 +614,107 @@ function ConferenceStage({
     }
   }, [localParticipant, endSharing]);
 
+  /** Abre o som do PC pelo módulo nativo e publica como ScreenShareAudio. */
+  const openNativeAudio = useCallback(
+    async (nextAudio: SystemAudioPrefs, source: CaptureSource, hideSelf: boolean, trackSid: string | null) => {
+      const mode: SystemAudioMode = { kind: "system-except-self", alsoExcludeDiscord: nextAudio.excludeDiscord };
+      try {
+        const handle = await platform.openSystemAudio(
+          mode,
+          { normalize: nextAudio.normalize, gainPct: nextAudio.gainPct },
+          (lostMessage) => {
+            systemAudioRef.current = null;
+            setSystemAudioActive(false);
+            const pub = localParticipant.getTrackPublication(Track.Source.ScreenShareAudio);
+            if (pub?.track) void localParticipant.unpublishTrack(pub.track);
+            setScreenShareError(lostMessage);
+          },
+        );
+        systemAudioRef.current = handle;
+        await localParticipant.publishTrack(handle.track, {
+          source: Track.Source.ScreenShareAudio,
+          name: "screen_share_audio",
+          audioPreset: AudioPresets.musicHighQualityStereo,
+          forceStereo: true,
+          dtx: false,
+          red: false,
+        });
+        setSystemAudioActive(true);
+        window.myscreen.room.setSharing({
+          active: true,
+          kind: source.kind,
+          sourceName: source.name,
+          displayId: source.displayId,
+          trackSid,
+          hideSelf,
+          hasSystemAudio: true,
+        });
+      } catch (error) {
+        console.error("Erro ao abrir o som do PC:", error);
+        stopSystemAudio();
+        setScreenShareError(`Não foi possível abrir o som do PC (${getErrorMessage(error)}). A tela está no ar sem ele.`);
+      }
+    },
+    [platform, localParticipant, stopSystemAudio],
+  );
+
+  /**
+   * Troca a fonte com a tela no ar, sem despublicar: a trilha nova entra no
+   * lugar da antiga na mesma publicação. Quem assiste não perde o quadro, a
+   * gravação e o controle remoto seguem (o controle passa a mirar o monitor
+   * novo). Devolve false se não havia tela no ar para trocar.
+   */
+  const switchLive = useCallback(
+    async (
+      next: CaptureSettings,
+      source: CaptureSource,
+      audio?: { next: SystemAudioPrefs; previous: SystemAudioPrefs },
+    ): Promise<boolean> => {
+      const publication = localParticipant.getTrackPublication(Track.Source.ScreenShare);
+      const track = publication?.track;
+      if (!(track instanceof LocalVideoTrack)) return false;
+
+      const fps = Number(next.frameRate);
+      const { width, height } = RESOLUTION[next.resolution];
+      const fresh = await captureScreenTrack(platform, source.id, width, height, fps);
+      fresh.contentHint = "motion";
+      const encoding = { maxBitrate: screenBitrate(next.resolution, fps), maxFramerate: fps, priority: "high" as const };
+      // O LiveKit recalcula a codificação a partir destas opções ao trocar a trilha.
+      const internal = track as unknown as { publishOptions?: TrackPublishOptions };
+      if (internal.publishOptions) internal.publishOptions.screenShareEncoding = encoding;
+      try {
+        await track.replaceTrack(fresh, { userProvidedTrack: false });
+      } catch (error) {
+        fresh.stop();
+        throw error;
+      }
+      await applySenderEncoding(track.sender, encoding);
+
+      const hasAudio = systemAudioRef.current !== null;
+      const trackSid = publication?.trackSid ?? null;
+      window.myscreen.room.setSharing({
+        active: true,
+        kind: source.kind,
+        sourceName: source.name,
+        displayId: source.displayId,
+        trackSid,
+        hideSelf: next.hideSelf,
+        hasSystemAudio: hasAudio,
+      });
+      setHostShare({ kind: source.kind, display: source.detail ? source.detail.replace(/\s*×\s*/, "x") : null });
+      setSharedSource(source);
+      setScreenShareError(null);
+
+      // "Ignorar o Discord" mudou no seletor: o som nativo reabre com o filtro novo.
+      if (audio && hasAudio && audio.next.excludeDiscord !== audio.previous.excludeDiscord) {
+        stopSystemAudio();
+        await openNativeAudio(audio.next, source, next.hideSelf, trackSid);
+      }
+      return true;
+    },
+    [platform, localParticipant, stopSystemAudio, openNativeAudio],
+  );
+
   /**
    * Compartilha a fonte escolhida no seletor do app. O vídeo sai do
    * `getDisplayMedia` (que o processo principal resolve para a fonte
@@ -590,6 +723,7 @@ function ConferenceStage({
    */
   const startScreenShare = useCallback(
     async (next: CaptureSettings, source: CaptureSource, nextAudio: SystemAudioPrefs) => {
+      const previousAudio = audioPrefsRef.current;
       writeCapture(next);
       writeSystemAudio(nextAudio);
       setCapture(next);
@@ -604,8 +738,24 @@ function ConferenceStage({
       settingsRef.current = merged;
       setSettings(merged);
 
-      // Trocar de fonte com a tela no ar: para a anterior primeiro.
-      if (localParticipant.isScreenShareEnabled) await stopScreenShare();
+      // Tela já no ar: troca a fonte sem parar a transmissão. Só se a troca
+      // não for possível (trilha sumiu) é que para e começa de novo.
+      if (localParticipant.isScreenShareEnabled) {
+        if (switchingRef.current) return;
+        switchingRef.current = true;
+        setSwitching(true);
+        try {
+          if (await switchLive(next, source, { next: nextAudio, previous: previousAudio })) return;
+        } catch (error) {
+          console.error("Erro ao trocar a tela no ar:", error);
+          setScreenShareError(`Não foi possível trocar a tela: ${getErrorMessage(error)}. A anterior continua no ar.`);
+          return;
+        } finally {
+          switchingRef.current = false;
+          setSwitching(false);
+        }
+        await stopScreenShare();
+      }
 
       const native = audioCaps?.native === true;
       // O som vai sempre completo: o sistema inteiro, menos o MyScreen.
@@ -677,47 +827,10 @@ function ConferenceStage({
         hasSystemAudio: false,
       });
       setHostShare({ kind: source.kind, display: source.detail ? source.detail.replace(/\s*×\s*/, "x") : null });
+      setSharedSource(source);
 
       if (native) {
-        const mode: SystemAudioMode = { kind: "system-except-self", alsoExcludeDiscord: nextAudio.excludeDiscord };
-        try {
-          const handle = await platform.openSystemAudio(
-            mode,
-            { normalize: nextAudio.normalize, gainPct: nextAudio.gainPct },
-            (lostMessage) => {
-              systemAudioRef.current = null;
-              setSystemAudioActive(false);
-              const pub = localParticipant.getTrackPublication(Track.Source.ScreenShareAudio);
-              if (pub?.track) void localParticipant.unpublishTrack(pub.track);
-              setScreenShareError(lostMessage);
-            },
-          );
-          systemAudioRef.current = handle;
-          await localParticipant.publishTrack(handle.track, {
-            source: Track.Source.ScreenShareAudio,
-            name: "screen_share_audio",
-            audioPreset: AudioPresets.musicHighQualityStereo,
-            forceStereo: true,
-            dtx: false,
-            red: false,
-          });
-          setSystemAudioActive(true);
-          window.myscreen.room.setSharing({
-            active: true,
-            kind: source.kind,
-            sourceName: source.name,
-            displayId: source.displayId,
-            trackSid,
-            hideSelf: next.hideSelf,
-            hasSystemAudio: true,
-          });
-        } catch (error) {
-          console.error("Erro ao abrir o som do PC:", error);
-          stopSystemAudio();
-          setScreenShareError(
-            `Não foi possível abrir o som do PC (${getErrorMessage(error)}). A tela está no ar sem ele.`,
-          );
-        }
+        await openNativeAudio(nextAudio, source, next.hideSelf, trackSid);
       } else if (loopback) {
         if (localParticipant.getTrackPublication(Track.Source.ScreenShareAudio)) {
           setScreenShareError(
@@ -726,7 +839,126 @@ function ConferenceStage({
         }
       }
     },
-    [platform, localParticipant, audioCaps, stopScreenShare, stopSystemAudio],
+    [platform, localParticipant, audioCaps, stopScreenShare, openNativeAudio, switchLive],
+  );
+
+  /* --- Monitores com a tela no ar ------------------------------------------
+     A lista é leve (sem miniaturas) e se atualiza sozinha: monitor ligado ou
+     desligado aparece para quem compartilha e para quem assiste. */
+  const refreshScreens = useCallback(async () => {
+    try {
+      setScreens(await platform.listScreens());
+    } catch (error) {
+      console.error("Falha ao listar os monitores:", error);
+    }
+  }, [platform]);
+  useEffect(() => {
+    if (!isScreenSharing) {
+      setScreens([]);
+      return;
+    }
+    void refreshScreens();
+    const id = setInterval(() => void refreshScreens(), SCREENS_REFRESH_MS);
+    return () => clearInterval(id);
+  }, [isScreenSharing, refreshScreens]);
+
+  /** Troca para outro monitor com a qualidade atual (doca ou pedido de quem assiste). */
+  const switchToScreen = useCallback(
+    async (key: string) => {
+      if (switchingRef.current) return;
+      switchingRef.current = true;
+      setSwitching(true);
+      try {
+        const list = await platform.listScreens();
+        setScreens(list);
+        const source = list.find((s) => screenKey(s) === key);
+        if (!source) return;
+        const next = { ...captureRef.current, lastSourceId: source.id };
+        if (await switchLive(next, source)) {
+          writeCapture(next);
+          setCapture(next);
+        }
+      } catch (error) {
+        console.error("Erro ao trocar de monitor:", error);
+        setScreenShareError(`Não foi possível trocar de tela: ${getErrorMessage(error)}. A anterior continua no ar.`);
+      } finally {
+        switchingRef.current = false;
+        setSwitching(false);
+      }
+    },
+    [platform, switchLive],
+  );
+
+  const toggleScreenLock = useCallback((key: string) => {
+    setLockedScreens((current) => {
+      const next = current.includes(key) ? current.filter((k) => k !== key) : [...current, key];
+      writeScreenLocks(next);
+      return next;
+    });
+  }, []);
+
+  // O que quem assiste vê: os monitores, o que está no ar e quais estão travados.
+  const shareInfo = useMemo((): ShareScreensInfo | null => {
+    if (!isScreenSharing || sharedSource?.kind !== "screen") return null;
+    const current = screenKey(sharedSource);
+    const list = screens.some((s) => screenKey(s) === current) ? screens : [sharedSource, ...screens];
+    return {
+      current,
+      screens: list.map((s) => ({
+        key: screenKey(s),
+        name: s.name,
+        detail: s.detail,
+        locked: lockedScreens.includes(screenKey(s)),
+      })),
+    };
+  }, [isScreenSharing, sharedSource, screens, lockedScreens]);
+  const shareInfoRef = useRef(shareInfo);
+  shareInfoRef.current = shareInfo;
+
+  // Com um monitor só não há o que trocar: o atributo fica vazio.
+  const shareAttr = shareInfo && shareInfo.screens.length > 1 ? encodeShareScreens(shareInfo) : "";
+  const publishedShareAttr = useRef("");
+  useEffect(() => {
+    if (publishedShareAttr.current === shareAttr) return;
+    if (connectionState !== ConnectionState.Connected) return;
+    publishedShareAttr.current = shareAttr;
+    room.localParticipant.setAttributes({ [ATTR_SHARE_SCREENS]: shareAttr }).catch((error: unknown) => {
+      publishedShareAttr.current = "";
+      console.error("Falha ao anunciar os monitores:", error);
+    });
+  }, [room, shareAttr, connectionState]);
+
+  // Pedido de quem assiste: só monitor existente, destravado e diferente do atual.
+  const switchToScreenRef = useRef(switchToScreen);
+  switchToScreenRef.current = switchToScreen;
+  useEffect(() => {
+    let lastAt = 0;
+    const onData = (payload: Uint8Array, participant?: RemoteParticipant, _kind?: unknown, topic?: string) => {
+      if (topic !== TOPIC_SHARE_SWITCH || !participant) return;
+      const key = parseSwitchRequest(payload);
+      if (!key || !canSwitchTo(shareInfoRef.current, key)) return;
+      const now = Date.now();
+      if (now - lastAt < SWITCH_MIN_INTERVAL_MS) return;
+      lastAt = now;
+      void switchToScreenRef.current(key);
+    };
+    room.on(RoomEvent.DataReceived, onData);
+    return () => {
+      room.off(RoomEvent.DataReceived, onData);
+    };
+  }, [room]);
+
+  const requestScreen = useCallback(
+    (participant: Participant, key: string) => {
+      room.localParticipant
+        .publishData(encodeSwitchRequest(key), {
+          reliable: true,
+          topic: TOPIC_SHARE_SWITCH,
+          destinationIdentities: [participant.identity],
+        })
+        .catch((error: unknown) => setControlError(`Não foi possível pedir a troca de tela: ${getErrorMessage(error)}`));
+    },
+    [room],
   );
 
   const resumeAudioPlayback = useCallback(async () => {
@@ -1069,13 +1301,6 @@ function ConferenceStage({
           dismiss: remoteViewer.cancel,
         }
       : null,
-    unstableConnection
-      ? {
-          key: "net",
-          text: "Conexão instável: a qualidade da sua rede caiu.",
-          dismiss: () => setUnstableConnection(false),
-        }
-      : null,
   ].filter((n): n is { key: string; text: string; dismiss: () => void } => n !== null);
 
   const closeShareDialog = useCallback(() => setIsShareDialogOpen(false), []);
@@ -1123,8 +1348,11 @@ function ConferenceStage({
             <span className="truncate text-[0.875rem] font-medium tracking-[-0.01em] text-ink">{roomLabel}</span>
             <span
               aria-hidden
-              title={reconnecting ? "Reconectando" : "Conectado"}
-              className={cn("size-1.5 shrink-0 rounded-full", reconnecting ? "animate-pulse bg-warn-dot" : "bg-ok")}
+              title={reconnecting ? "Reconectando" : unstableConnection ? "Rede instável" : "Conectado"}
+              className={cn(
+                "size-1.5 shrink-0 rounded-full",
+                reconnecting ? "animate-pulse bg-warn-dot" : unstableConnection ? "bg-warn-dot" : "bg-ok",
+              )}
             />
           </span>
           {isScreenSharing ? (
@@ -1133,13 +1361,20 @@ function ConferenceStage({
               NO AR
             </span>
           ) : null}
-          {reconnecting ? (
-            <span className="text-[0.75rem] text-warn">
-              {connectionState === ConnectionState.SignalReconnecting
-                ? "Reconectando a sinalização..."
-                : "Reconectando..."}
-            </span>
-          ) : null}
+          <RoomStatus
+            reconnecting={
+              reconnecting
+                ? connectionState === ConnectionState.SignalReconnecting
+                  ? "Reconectando a sinalização…"
+                  : "Reconectando…"
+                : null
+            }
+            unstable={unstableConnection && !reconnecting}
+            notices={notices}
+            audioBlocked={audioBlocked}
+            onResumeAudio={resumeAudioPlayback}
+            onDismissAudio={() => setAudioBlocked(false)}
+          />
         </div>
 
         <div className="flex shrink-0 items-center gap-1">
@@ -1202,30 +1437,6 @@ function ConferenceStage({
           <ThemeToggle />
         </div>
       </header>
-
-      {/* --- Avisos ------------------------------------------------------ */}
-      {notices.length > 0 || audioBlocked ? (
-        <div className="shrink-0 border-b border-rule bg-band">
-          {notices.map((n) => (
-            <Notice key={n.key} text={n.text} onDismiss={n.dismiss} />
-          ))}
-          {audioBlocked ? (
-            <Notice
-              text="A reprodução de áudio foi bloqueada."
-              onDismiss={() => setAudioBlocked(false)}
-              action={
-                <button
-                  type="button"
-                  onClick={resumeAudioPlayback}
-                  className="border border-rule-2 bg-sheet px-2.5 py-1 text-[0.75rem] font-semibold text-ink transition-colors hover:border-rule-3 [border-radius:var(--radius-cell)]"
-                >
-                  Retomar áudio
-                </button>
-              }
-            />
-          ) : null}
-        </div>
-      ) : null}
 
       {/* --- Palco + painel --------------------------------------------- */}
       <div className="relative flex min-h-0 flex-1">
@@ -1309,6 +1520,27 @@ function ConferenceStage({
           onToggleFullscreen={() => toggleFullscreen(shellRef.current)}
           onOpenSettings={() => setIsSettingsOpen(true)}
           onLeave={handleLeave}
+          shareExtra={
+            <>
+            {focusTiles
+              .filter((t) => t.source === Track.Source.ScreenShare && !t.participant.isLocal && !isLeftShare(t))
+              .map((t) => (
+                <ScreenSwitcher key={tileKey(t)} participant={t.participant} onRequest={requestScreen} />
+              ))}
+            {isScreenSharing ? (
+              <ShareScreensControl
+                screens={screens}
+                currentKey={sharedSource?.kind === "screen" ? screenKey(sharedSource) : null}
+                locked={lockedScreens}
+                busy={switching}
+                onOpen={() => void refreshScreens()}
+                onSwitch={(key) => void switchToScreen(key)}
+                onToggleLock={toggleScreenLock}
+                onOpenDialog={() => setIsShareDialogOpen(true)}
+              />
+            ) : null}
+            </>
+          }
           extra={
             <>
               {soundboardEnabled ? <SoundboardControl board={soundboard} /> : null}
@@ -1382,12 +1614,222 @@ function ConferenceStage({
         initial={capture}
         audioPrefs={audioPrefs}
         capabilities={audioCaps}
+        live={isScreenSharing}
         onClose={closeShareDialog}
         onConfirm={(next, source, nextAudio) => {
           setIsShareDialogOpen(false);
           void startScreenShare(next, source, nextAudio);
         }}
       />
+    </div>
+  );
+}
+
+/** Com a tela no ar, de quanto em quanto tempo a lista de monitores é conferida. */
+const SCREENS_REFRESH_MS = 10_000;
+/** Pedidos de troca de quem assiste mais juntos que isto são ignorados. */
+const SWITCH_MIN_INTERVAL_MS = 1_000;
+
+/**
+ * Captura uma fonte nova para trocar a que está no ar. Com clique recente,
+ * pelo mesmo caminho do começo (`getDisplayMedia`, resolvido pelo processo
+ * principal); sem clique (pedido de quem assiste), pela captura de desktop do
+ * Chromium, que não exige gesto. Se um caminho falhar, tenta o outro.
+ */
+async function captureScreenTrack(
+  platform: ReturnType<typeof usePlatform>,
+  sourceId: string,
+  width: number,
+  height: number,
+  fps: number,
+): Promise<MediaStreamTrack> {
+  const viaDisplayMedia = async () => {
+    await platform.selectCaptureSource(sourceId, { loopbackAudio: false });
+    const stream = await navigator.mediaDevices.getDisplayMedia({
+      video: { width, height, frameRate: fps },
+      audio: false,
+    });
+    return firstVideoTrack(stream);
+  };
+  const viaDesktop = async () => {
+    const constraints = {
+      audio: false,
+      video: {
+        mandatory: {
+          chromeMediaSource: "desktop",
+          chromeMediaSourceId: sourceId,
+          maxWidth: width,
+          maxHeight: height,
+          maxFrameRate: fps,
+        },
+      },
+    };
+    const stream = await navigator.mediaDevices.getUserMedia(constraints as unknown as MediaStreamConstraints);
+    return firstVideoTrack(stream);
+  };
+  const withGesture = navigator.userActivation?.isActive === true;
+  try {
+    return await (withGesture ? viaDisplayMedia() : viaDesktop());
+  } catch (error) {
+    console.warn("Captura da fonte nova falhou; tentando o outro caminho:", error);
+    return await (withGesture ? viaDesktop() : viaDisplayMedia());
+  }
+}
+
+function firstVideoTrack(stream: MediaStream): MediaStreamTrack {
+  const [video] = stream.getVideoTracks();
+  for (const t of stream.getAudioTracks()) t.stop();
+  if (!video) throw new Error("a captura não trouxe vídeo");
+  return video;
+}
+
+/** Teto de taxa e de FPS da nova qualidade, direto no emissor (vale mesmo se o tamanho não mudou). */
+async function applySenderEncoding(
+  sender: RTCRtpSender | undefined,
+  encoding: { maxBitrate: number; maxFramerate: number },
+): Promise<void> {
+  if (!sender) return;
+  const params = sender.getParameters();
+  if (!params.encodings?.length) return;
+  for (const e of params.encodings) {
+    if (e.active === false) continue;
+    e.maxBitrate = encoding.maxBitrate;
+    e.maxFramerate = encoding.maxFramerate;
+  }
+  try {
+    await sender.setParameters(params);
+  } catch (error) {
+    console.warn("Não foi possível aplicar a nova taxa da tela:", error);
+  }
+}
+
+/**
+ * Para quem assiste: os monitores de quem compartilha, num botão da doca —
+ * nada sobre a tela e nada roubando altura do palco. Clicar num monitor pede
+ * a troca; quem compartilha troca no ar, para todos. Monitor travado aparece,
+ * mas não pode ser escolhido.
+ */
+function ScreenSwitcher({
+  participant,
+  onRequest,
+}: {
+  participant: Participant;
+  onRequest: (participant: Participant, key: string) => void;
+}) {
+  const raw = useParticipantAttribute(ATTR_SHARE_SCREENS, { participant });
+  const info = useMemo(() => parseShareScreens(raw), [raw]);
+  const [pending, setPending] = useState<string | null>(null);
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  const current = info?.current ?? null;
+
+  useEffect(() => {
+    setPending(null);
+  }, [current]);
+  useEffect(() => {
+    if (!pending) return;
+    const id = setTimeout(() => setPending(null), 8_000);
+    return () => clearTimeout(id);
+  }, [pending]);
+  useEffect(() => {
+    if (!open) return;
+    const onPointer = (event: PointerEvent) => {
+      if (!ref.current?.contains(event.target as Node)) setOpen(false);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("pointerdown", onPointer, true);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onPointer, true);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
+  if (!info || info.screens.length < 2) return null;
+  const name = participant.name || participant.identity || "Participante";
+  const live = info.screens.find((s) => s.key === info.current);
+
+  return (
+    <div ref={ref} className="relative">
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        aria-expanded={open}
+        aria-label={`Escolher a tela de ${name}`}
+        title={`Telas de ${name}${live ? ` · no ar: ${live.name}` : ""}`}
+        className="flex h-11 max-w-[14rem] items-center gap-2 rounded-full border border-rule-2 bg-sheet px-3.5 text-[0.8125rem] font-medium text-ink transition-colors hover:border-rule-3 hover:bg-band"
+      >
+        {pending ? (
+          <LoaderCircle size={18} strokeWidth={1.75} aria-hidden className="shrink-0 animate-spin" />
+        ) : (
+          <Monitor size={18} strokeWidth={1.75} aria-hidden className="shrink-0" />
+        )}
+        <span className="hidden truncate sm:inline">Telas de {name}</span>
+        <span className="font-mono text-[0.6875rem] text-ink-3">{info.screens.length}</span>
+      </button>
+
+      {open ? (
+        <div
+          role="dialog"
+          aria-label={`Telas de ${name}`}
+          className="absolute bottom-full left-1/2 z-30 mb-3 w-[22rem] -translate-x-1/2 border border-rule-2 bg-sheet shadow-overlay [border-radius:var(--radius-sheet)]"
+        >
+          <div className="border-b border-rule px-4 py-3">
+            <p className="text-[0.875rem] font-semibold text-ink">Telas de {name}</p>
+            <p className="mt-0.5 text-[0.75rem] leading-[1.45] text-ink-3">
+              Escolha qual monitor ver. A troca vale para todos que assistem.
+            </p>
+          </div>
+          <div role="radiogroup" aria-label={`Telas de ${name}`} className="py-1">
+            {info.screens.map((screen) => {
+              const isLive = screen.key === info.current;
+              const waiting = screen.key === pending;
+              return (
+                <div key={screen.key} className="px-2">
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={isLive}
+                    disabled={isLive || screen.locked || pending !== null}
+                    onClick={() => {
+                      setPending(screen.key);
+                      onRequest(participant, screen.key);
+                    }}
+                    title={screen.locked ? `${name} travou esta tela` : isLive ? "No ar agora" : `Ver ${screen.name}`}
+                    className={cn(
+                      "flex h-9 w-full min-w-0 items-center gap-2 px-2 text-left text-[0.8125rem] transition-colors [border-radius:var(--radius-cell)]",
+                      isLive
+                        ? "bg-signal-wash text-signal"
+                        : screen.locked
+                          ? "cursor-not-allowed text-ink-3 opacity-60"
+                          : "text-ink hover:bg-band disabled:opacity-60",
+                    )}
+                  >
+                    {waiting ? (
+                      <LoaderCircle size={15} strokeWidth={1.75} aria-hidden className="shrink-0 animate-spin" />
+                    ) : screen.locked ? (
+                      <Lock size={15} strokeWidth={1.75} aria-hidden className="shrink-0" />
+                    ) : (
+                      <Monitor size={15} strokeWidth={1.75} aria-hidden className="shrink-0" />
+                    )}
+                    <span className="truncate font-medium">{screen.name}</span>
+                    {screen.detail ? (
+                      <span className="shrink-0 font-mono text-[0.6875rem] text-ink-3">{screen.detail}</span>
+                    ) : null}
+                    {isLive ? (
+                      <span className="ml-auto shrink-0 text-[0.6875rem] font-semibold tracking-[0.04em] text-live">NO AR</span>
+                    ) : screen.locked ? (
+                      <span className="ml-auto shrink-0 text-[0.6875rem] text-ink-3">travada</span>
+                    ) : null}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -2402,31 +2844,127 @@ function CopyLinkButton({ url }: { url: string }) {
   );
 }
 
-function Notice({
-  text,
-  action,
-  onDismiss,
+type RoomNotice = { key: string; text: string; dismiss: () => void };
+
+/**
+ * Avisos da sala ao lado do nome, sem faixa sobre o palco: rede instável e
+ * reconexão em texto curto; o resto vira um aviso só (o mais novo, com "+N"),
+ * que abre a lista ao clicar.
+ */
+function RoomStatus({
+  reconnecting,
+  unstable,
+  notices,
+  audioBlocked,
+  onResumeAudio,
+  onDismissAudio,
 }: {
-  text: string;
-  action?: React.ReactNode;
-  onDismiss: () => void;
+  reconnecting: string | null;
+  unstable: boolean;
+  notices: RoomNotice[];
+  audioBlocked: boolean;
+  onResumeAudio: () => void;
+  onDismissAudio: () => void;
 }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  const all: (RoomNotice & { action?: React.ReactNode })[] = [
+    ...notices,
+    ...(audioBlocked
+      ? [
+          {
+            key: "audio",
+            text: "A reprodução de áudio foi bloqueada.",
+            dismiss: onDismissAudio,
+            action: (
+              <button
+                type="button"
+                onClick={onResumeAudio}
+                className="shrink-0 border border-rule-2 bg-sheet px-2 py-0.5 text-[0.75rem] font-semibold text-ink transition-colors hover:border-rule-3 [border-radius:var(--radius-cell)]"
+              >
+                Retomar áudio
+              </button>
+            ),
+          },
+        ]
+      : []),
+  ];
+  const latest = all.at(-1);
+
+  useEffect(() => {
+    if (all.length === 0) setOpen(false);
+  }, [all.length]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointer = (event: PointerEvent) => {
+      if (!ref.current?.contains(event.target as Node)) setOpen(false);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("pointerdown", onPointer, true);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onPointer, true);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
   return (
-    <div
-      role="status"
-      className="flex items-center gap-3 border-b border-rule px-4 py-2 last:border-b-0 sm:px-5"
-    >
-      <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-warn-dot" />
-      <p className="min-w-0 flex-1 text-[0.8125rem] text-ink-2">{text}</p>
-      {action}
-      <button
-        type="button"
-        aria-label="Dispensar aviso"
-        onClick={onDismiss}
-        className="shrink-0 p-1 text-ink-3 transition-colors hover:text-ink"
-      >
-        <X size={14} strokeWidth={1.75} aria-hidden />
-      </button>
-    </div>
+    <>
+      {reconnecting ? (
+        <span role="status" className="shrink-0 text-[0.75rem] text-warn">
+          {reconnecting}
+        </span>
+      ) : unstable ? (
+        <span role="status" title="A qualidade da sua rede caiu." className="shrink-0 text-[0.75rem] text-warn">
+          Rede instável
+        </span>
+      ) : null}
+      {latest ? (
+        <div ref={ref} className="relative min-w-0">
+          <button
+            type="button"
+            onClick={() => setOpen((v) => !v)}
+            aria-expanded={open}
+            title={latest.text}
+            className="flex h-7 max-w-[26rem] min-w-0 items-center gap-1.5 px-1.5 text-[0.75rem] text-ink-2 transition-colors hover:text-ink [border-radius:var(--radius-cell)] hover:bg-band"
+          >
+            <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-warn-dot" />
+            <span className="truncate">{latest.text}</span>
+            {all.length > 1 ? (
+              <span className="shrink-0 font-mono text-[0.6875rem] text-ink-3">+{all.length - 1}</span>
+            ) : null}
+          </button>
+          <span role="status" aria-live="polite" className="sr-only">
+            {latest.text}
+          </span>
+          {open ? (
+            <div
+              role="dialog"
+              aria-label="Avisos"
+              className="app-no-drag absolute top-full left-0 z-[70] mt-2 w-[24rem] max-w-[80vw] border border-rule-2 bg-sheet shadow-overlay [border-radius:var(--radius-sheet)]"
+            >
+              {all.map((n) => (
+                <div key={n.key} className="flex items-start gap-2.5 border-b border-rule px-3 py-2.5 last:border-b-0">
+                  <span aria-hidden className="mt-1.5 size-1.5 shrink-0 rounded-full bg-warn-dot" />
+                  <p className="min-w-0 flex-1 text-[0.8125rem] leading-[1.45] text-ink-2">{n.text}</p>
+                  {n.action}
+                  <button
+                    type="button"
+                    aria-label="Dispensar aviso"
+                    onClick={n.dismiss}
+                    className="shrink-0 p-0.5 text-ink-3 transition-colors hover:text-ink"
+                  >
+                    <X size={14} strokeWidth={1.75} aria-hidden />
+                  </button>
+                </div>
+              ))}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+    </>
   );
 }

@@ -73,6 +73,29 @@ export async function listCaptureSources(): Promise<CaptureSource[]> {
     .sort((a, b) => (a.kind === b.kind ? 0 : a.kind === "screen" ? -1 : 1));
 }
 
+/**
+ * Só os monitores, sem miniatura: é o que a sala consulta enquanto a tela
+ * está no ar (trocar de monitor, anunciar a quem assiste), e precisa ser leve.
+ */
+export async function listScreens(): Promise<CaptureSource[]> {
+  const sources = await desktopCapturer.getSources({ types: ["screen"], thumbnailSize: { width: 0, height: 0 } });
+  const primaryId = String(screen.getPrimaryDisplay().id);
+  return sources.map((s, i): CaptureSource => {
+    const displayId = s.display_id || null;
+    const { name, detail } = displayDetail(displayId);
+    const primary = displayId === primaryId ? " (principal)" : "";
+    return {
+      id: s.id,
+      kind: "screen",
+      name: `${name ? name : `Tela ${i + 1}`}${primary}`,
+      thumbnail: "",
+      appIcon: null,
+      displayId,
+      detail,
+    };
+  });
+}
+
 export function selectCaptureSource(id: string, loopbackAudio: boolean): void {
   if (!/^(screen|window):[\d:-]+$/.test(id)) throw new Error("fonte inválida");
   chosen = { id, loopbackAudio };

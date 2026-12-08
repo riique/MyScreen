@@ -41,7 +41,7 @@ export function ControlToolbar({
       : state.why === "elevated"
       ? `${state.targetName} está numa janela de administrador. Para você mexer nela, ${state.targetName} precisa clicar em "Liberar" no MyScreen (ao lado de "está controlando").`
       : state.why === "local-input"
-        ? `${state.targetName} está usando o mouse. O controle volta para você quando ${state.targetName} parar de mexer.`
+        ? null // a pausa curta enquanto a pessoa do PC mexe no mouse dispensa aviso
         : state.why === "protected"
         ? `O MyScreen de ${state.targetName} está em primeiro plano, e as teclas não chegam nele. Clique em outra janela da tela de ${state.targetName}.`
         : state.paused

@@ -37,6 +37,7 @@ export interface Platform {
     }): Promise<TokenResponse>;
   };
   listCaptureSources(): Promise<CaptureSource[]>;
+  listScreens(): Promise<CaptureSource[]>;
   selectCaptureSource(id: string, options?: { loopbackAudio?: boolean }): Promise<void>;
   audioCapabilities(): Promise<AudioCapabilities>;
   openSystemAudio(
@@ -161,6 +162,7 @@ export const desktopPlatform: Platform = {
     token: async (input) => unwrap(await window.myscreen.api.token(input)),
   },
   listCaptureSources: () => window.myscreen.capture.list(),
+  listScreens: () => window.myscreen.capture.screens(),
   selectCaptureSource: (id, options) => window.myscreen.capture.select(id, { loopbackAudio: options?.loopbackAudio === true }),
   audioCapabilities: () => window.myscreen.audio.capabilities(),
   openSystemAudio: openNativeSystemAudio,

@@ -1,7 +1,7 @@
 import { app, ipcMain, session } from "electron";
 import type { SharingState, SystemAudioMode, ThemePreference } from "../shared/ipc";
 import { audioCapabilities, startAudio, stopAudio, updateAudio } from "./audio";
-import { listCaptureSources, selectCaptureSource } from "./capture";
+import { listCaptureSources, listScreens, selectCaptureSource } from "./capture";
 import { consumePendingRoom, notify, refreshShortcuts, setRoomState } from "./integration";
 import { closeRecording, openRecording, revealRecording, writeRecording } from "./recording";
 import { registerRemote, stopRemoteControl } from "./remote";
@@ -257,6 +257,7 @@ export function registerIpc(): void {
 
   // --- captura
   handle("capture:list", () => listCaptureSources());
+  handle("capture:screens", () => listScreens());
   handle("capture:select", (_e, id, raw) => {
     const opts = asObject(raw ?? {}, "options");
     selectCaptureSource(asString(id, "sourceId", 64), opts.loopbackAudio === true);

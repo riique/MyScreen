@@ -23,10 +23,13 @@ export function ShareDialog({
   initial,
   audioPrefs,
   capabilities,
+  live = false,
   onConfirm,
   onClose,
 }: {
   open: boolean;
+  /** A tela já está no ar: confirmar troca a fonte sem parar a transmissão. */
+  live?: boolean;
   initial: CaptureSettings;
   audioPrefs: SystemAudioPrefs;
   capabilities: AudioCapabilities | null;
@@ -135,10 +138,12 @@ export function ShareDialog({
         <div className="flex items-start justify-between gap-6 px-6 pt-5 pb-3">
           <div className="min-w-0">
             <h2 id="share-dialog-title" className="text-[1.125rem] font-semibold tracking-[-0.015em] text-ink">
-              Compartilhar tela
+              {live ? "Trocar o que está no ar" : "Compartilhar tela"}
             </h2>
             <p className="mt-1 text-[0.875rem] leading-[1.5] text-ink-2">
-              Escolha uma tela inteira ou uma janela. Janela por trás de outras continua sendo transmitida.
+              {live
+                ? "A transmissão continua: quem assiste vê a outra tela ou a nova qualidade na hora, sem você parar de compartilhar."
+                : "Escolha uma tela inteira ou uma janela. Janela por trás de outras continua sendo transmitida."}
             </p>
           </div>
           <button
@@ -283,7 +288,7 @@ export function ShareDialog({
               className="inline-flex items-center justify-center gap-2 border border-signal bg-signal px-5 py-2.5 text-[0.875rem] font-semibold text-on-signal transition-colors hover:border-signal-2 hover:bg-signal-2 disabled:cursor-not-allowed disabled:opacity-50 [border-radius:var(--radius-sheet)]"
             >
               <MonitorUp size={17} strokeWidth={1.75} aria-hidden />
-              Compartilhar
+              {live ? "Trocar" : "Compartilhar"}
             </button>
           </div>
         </div>

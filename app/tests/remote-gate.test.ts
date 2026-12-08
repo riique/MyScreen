@@ -227,6 +227,37 @@ describe("portão de input", () => {
   });
 });
 
+describe("troca de monitor no ar", () => {
+  it("mesma publicação em outro monitor: a sessão segue e passa a mirar o monitor novo", () => {
+    t.grant();
+    t.input({ t: "key", scancode: 0x2a, down: true });
+    t.injected.length = 0;
+    const second: Rect = { x: 0, y: 0, w: 2560, h: 1440 };
+    t.world.share = { kind: "screen", sourceName: "Monitor 2", trackSid: "TR_screen", physical: second };
+    t.gate.shareChanged();
+    expect(t.gate.active).not.toBeNull();
+    expect(t.injected).toEqual([{ t: "release" }]);
+    expect(t.input({ t: "move", x: 0, y: 0 })).toBe(true);
+    expect(t.injected.at(-1)).toEqual({ t: "move", px: 0, py: 0 });
+  });
+
+  it("mesmo monitor de novo (só mudou a qualidade): nada é solto", () => {
+    t.grant();
+    t.injected.length = 0;
+    t.world.share = { kind: "screen", sourceName: "Monitor 1", trackSid: "TR_screen", physical: { ...display } };
+    t.gate.shareChanged();
+    expect(t.gate.active).not.toBeNull();
+    expect(t.injected).toEqual([]);
+  });
+
+  it("virou janela: a sessão cai", () => {
+    t.grant();
+    t.world.share = { kind: "window", sourceName: "Bloco de notas", trackSid: "TR_screen", physical: null };
+    t.gate.shareChanged();
+    expect(t.gate.active).toBeNull();
+  });
+});
+
 describe("revogação", () => {
   beforeEach(() => t.grant());
 

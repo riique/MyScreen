@@ -42,6 +42,8 @@ export interface MediaControlsProps {
   onLeave: () => void;
   /** Controles extras depois do gravar (áudios, som do PC quando no ar). */
   extra?: ReactNode;
+  /** Logo depois do botão de compartilhar, com a tela no ar (trocar de tela). */
+  shareExtra?: ReactNode;
 }
 
 export function MediaControls({
@@ -59,6 +61,7 @@ export function MediaControls({
   onOpenSettings,
   onLeave,
   extra,
+  shareExtra,
 }: MediaControlsProps) {
   return (
     <div className="flex items-center justify-center gap-1.5 sm:gap-2.5">
@@ -90,6 +93,8 @@ export function MediaControls({
         {isScreenSharing ? <MonitorX {...ICON} /> : <MonitorUp {...ICON} />}
         <span className="hidden sm:inline">{isScreenSharing ? "No ar · Parar" : "Compartilhar"}</span>
       </DockButton>
+
+      {shareExtra}
 
       <DockButton
         tone={recordingCount > 0 ? "rec" : "idle"}

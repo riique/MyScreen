@@ -109,3 +109,34 @@ export function writeSystemAudio(prefs: SystemAudioPrefs): void {
     // Sem storage, vale só para esta sessão.
   }
 }
+
+const LOCKS_KEY = "myscreen:share-locks";
+
+/**
+ * Monitores travados por quem compartilha: quem assiste não pode trocar para
+ * eles. Guardados pela chave do monitor (`screenKey`), nesta máquina.
+ */
+export function parseScreenLocks(raw: string | null): string[] {
+  try {
+    const v: unknown = JSON.parse(raw ?? "null");
+    return Array.isArray(v) ? v.filter((k): k is string => typeof k === "string" && k.length <= 64).slice(0, 32) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function readScreenLocks(): string[] {
+  try {
+    return parseScreenLocks(localStorage.getItem(LOCKS_KEY));
+  } catch {
+    return [];
+  }
+}
+
+export function writeScreenLocks(keys: string[]): void {
+  try {
+    localStorage.setItem(LOCKS_KEY, JSON.stringify(keys));
+  } catch {
+    // Sem storage, as travas valem só para esta sessão.
+  }
+}

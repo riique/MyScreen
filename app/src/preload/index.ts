@@ -55,6 +55,7 @@ const bridge: DesktopBridge = {
   },
   capture: {
     list: () => ipcRenderer.invoke("capture:list"),
+    screens: () => ipcRenderer.invoke("capture:screens"),
     select: (id, options) => ipcRenderer.invoke("capture:select", id, options),
   },
   audio: {
