@@ -26,6 +26,7 @@ function setup() {
   const log: string[] = [];
   const consents: string[] = [];
   const clipboard: string[] = [];
+  const pointers: { px: number; py: number; click: boolean }[] = [];
   const world = {
     share: { kind: "screen", sourceName: "Monitor 1", trackSid: "TR_screen", physical: display } as HostShare | null,
     disabled: false,
@@ -56,6 +57,7 @@ function setup() {
     askConsent: (req) => consents.push(req.reqId),
     closeConsent: () => {},
     sessionChanged: (info) => log.push(info ? "session:on" : "session:off"),
+    peerPointer: (px, py, click) => pointers.push({ px, py, click }),
   };
   const gate = new RemoteGate(deps);
   const advance = (ms: number) => {
@@ -73,7 +75,7 @@ function setup() {
     gate.handleCtl(ana, { t: "request", v: 1, reqId: REQ });
     gate.decide(REQ, true);
   };
-  return { gate, sent, injected, log, clipboard, consents, world, advance, input, grant, setSeq: (v: number) => (seq = v) };
+  return { gate, sent, injected, log, clipboard, consents, pointers, world, advance, input, grant, setSeq: (v: number) => (seq = v) };
 }
 
 let t: ReturnType<typeof setup>;
@@ -468,5 +470,45 @@ describe("acesso direto (admin)", () => {
     t.world.share = null;
     t.gate.shareChanged();
     expect(t.sent.at(-1)?.msg).toEqual({ t: "deny", reqId: REQ, reason: "not-sharing" });
+  });
+});
+
+describe("dois cursores", () => {
+  beforeEach(() => t.grant());
+
+  it("o mouse de verdade de quem é controlado vai para quem controla, no quadro", () => {
+    t.gate.localMouse(display.x, 0);
+    expect(t.sent.find((m) => m.msg.t === "pointer")).toEqual({
+      to: ana.identity,
+      msg: { t: "pointer", sessionId: SESSION, x: 0, y: 0 },
+    });
+  });
+
+  it("movimento sai a ~30 por segundo; clique sempre, marcado", () => {
+    const pointers = () => t.sent.filter((m) => m.msg.t === "pointer").map((m) => m.msg);
+    t.gate.localMouse(display.x + 10, 10);
+    t.gate.localMouse(display.x + 20, 20);
+    expect(pointers()).toHaveLength(1);
+    t.gate.localMouse(display.x + 20, 20, true);
+    expect(pointers().at(-1)).toMatchObject({ t: "pointer", click: true });
+    t.advance(40);
+    t.gate.localMouse(display.x + 30, 30);
+    expect(pointers()).toHaveLength(3);
+  });
+
+  it("fora do monitor que está no ar, o cursor não vai", () => {
+    t.gate.localMouse(10, 10);
+    expect(t.sent.some((m) => m.msg.t === "pointer")).toBe(false);
+  });
+
+  it("o cursor e os cliques de quem controla chegam ao PC controlado em pixels", () => {
+    t.input({ t: "move", x: 0, y: 0 });
+    t.input({ t: "button", button: 0, down: true, x: 65535, y: 65535 });
+    t.input({ t: "button", button: 0, down: false, x: 65535, y: 65535 });
+    expect(t.pointers).toEqual([
+      { px: display.x, py: 0, click: false },
+      { px: display.x + display.w - 1, py: display.h - 1, click: true },
+      { px: display.x + display.w - 1, py: display.h - 1, click: false },
+    ]);
   });
 });

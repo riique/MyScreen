@@ -79,6 +79,12 @@ export type Ctl =
   | { t: "admin-view"; sessionId: string; desktop: "normal" | "local" }
   | { t: "admin-view"; sessionId: string; desktop: "prompt"; generation: number; publicKey: string }
   | { t: "admin-click"; sessionId: string; generation: number; x: number; y: number }
+  /**
+   * Cursor de quem é controlado (PC → quem controla), em 0..65535 do quadro:
+   * o mouse de verdade da pessoa, que quem controla vê como um segundo cursor.
+   * `click`: ela apertou um botão ali (vira a animação de clique).
+   */
+  | { t: "pointer"; sessionId: string; x: number; y: number; click?: true }
   | { t: "ping"; sessionId: string; n: number }
   | { t: "pong"; sessionId: string; n: number };
 
@@ -202,6 +208,10 @@ export function parseCtl(input: Uint8Array | unknown): Ctl | null {
     case "admin-click":
       return isId(m.sessionId) && isUint(m.generation, 0xffff_ffff) && isUint(m.x, 65535) && isUint(m.y, 65535)
         ? { t: m.t, sessionId: m.sessionId, generation: m.generation, x: m.x, y: m.y } : null;
+    case "pointer":
+      if (!isId(m.sessionId) || !isUint(m.x, COORD_MAX) || !isUint(m.y, COORD_MAX)) return null;
+      if (m.click !== undefined && m.click !== true) return null;
+      return { t: m.t, sessionId: m.sessionId, x: m.x, y: m.y, ...(m.click ? { click: true as const } : {}) };
     case "ping":
     case "pong":
       return isId(m.sessionId) && isUint(m.n, 0xffff_ffff) ? { t: m.t, sessionId: m.sessionId, n: m.n } : null;

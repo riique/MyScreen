@@ -44,6 +44,18 @@ export function toPhysical(x: number, y: number, display: Rect): [number, number
   ];
 }
 
+/**
+ * Pixel físico → coordenada do quadro (o inverso de `toPhysical`), ou null
+ * fora do monitor compartilhado: o cursor de quem é controlado só aparece do
+ * outro lado quando está na tela que está no ar.
+ */
+export function fromPhysical(px: number, py: number, display: Rect): [number, number] | null {
+  if (display.w <= 0 || display.h <= 0 || !contains(display, px, py)) return null;
+  const nx = display.w > 1 ? (px - display.x) / (display.w - 1) : 0;
+  const ny = display.h > 1 ? (py - display.y) / (display.h - 1) : 0;
+  return [Math.round(nx * COORD_MAX), Math.round(ny * COORD_MAX)];
+}
+
 export function contains(r: Rect, px: number, py: number): boolean {
   return px >= r.x && py >= r.y && px < r.x + r.w && py < r.y + r.h;
 }

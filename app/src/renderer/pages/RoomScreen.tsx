@@ -2,7 +2,6 @@ import { ArrowLeft } from "lucide-react";
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { AppBar } from "@/components/AppBar";
 import { GreenRoom, type GreenRoomJoinConfig } from "@/components/conference/GreenRoom";
-import { ThemeToggle } from "@/components/ThemeToggle";
 import { Sheet } from "@/components/sheet";
 import { readMediaPrefs, readNickname, rememberRoom, writeNickname } from "@/lib/storage";
 import { readRoomIdentity, writeRoomIdentity } from "@/lib/roomIdentity";
@@ -196,7 +195,6 @@ export function RoomScreen({ roomId, onLeave }: { roomId: string; onLeave: () =>
           <ArrowLeft size={15} strokeWidth={1.75} aria-hidden />
           Início
         </button>
-        <ThemeToggle />
       </AppBar>
       <main className="min-h-0 flex-1 overflow-y-auto">
         {loading || savedNickname === null || mediaPrefs === null ? (

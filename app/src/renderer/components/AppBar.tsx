@@ -20,7 +20,7 @@ export function AppBar({
   return (
     <header
       className={cn(
-        "app-drag titlebar-pad flex h-12 shrink-0 items-center justify-between gap-4 border-b border-rule bg-sheet pl-4",
+        "app-drag titlebar-pad flex h-12 shrink-0 items-center justify-between gap-4 bg-band-2 pl-4",
         className,
       )}
     >

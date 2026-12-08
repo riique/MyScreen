@@ -187,10 +187,17 @@ pub mod sys {
         MOUSEEVENTF_MOVE, MOUSEEVENTF_VIRTUALDESK, MOUSEEVENTF_WHEEL, MOUSEINPUT,
     };
     use windows_sys::Win32::Foundation::POINT;
+    use windows_sys::Win32::Foundation::{HWND, RECT};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GetAncestor, GetForegroundWindow, GetSystemMetrics, GetWindowThreadProcessId, WindowFromPoint, GA_ROOT,
-        SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
+        GetAncestor, GetForegroundWindow, GetSystemMetrics, GetWindow, GetWindowLongPtrW, GetWindowRect,
+        GetWindowThreadProcessId, IsWindowVisible, WindowFromPoint, GA_ROOT, GWL_EXSTYLE, GW_HWNDNEXT,
+        SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, WS_EX_TRANSPARENT,
     };
+
+    /// Janela que deixa o clique passar (a camada do cursor de quem controla).
+    unsafe fn click_through(hwnd: HWND) -> bool {
+        GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TRANSPARENT != 0
+    }
 
     fn mouse(dx: i32, dy: i32, data: u32, flags: u32) -> INPUT {
         INPUT {
@@ -296,9 +303,36 @@ pub mod sys {
             if hwnd.is_null() {
                 return 0;
             }
-            let root = GetAncestor(hwnd, GA_ROOT);
+            let mut root = GetAncestor(hwnd, GA_ROOT);
+            if root.is_null() {
+                root = hwnd;
+            }
+            // Uma camada que deixa o clique passar não é o alvo: o clique cai
+            // na primeira janela visível por baixo dela.
+            if click_through(root) {
+                let mut next = GetWindow(root, GW_HWNDNEXT);
+                root = std::ptr::null_mut();
+                while !next.is_null() {
+                    let mut r: RECT = std::mem::zeroed();
+                    if IsWindowVisible(next) != 0
+                        && !click_through(next)
+                        && GetWindowRect(next, &mut r) != 0
+                        && px >= r.left
+                        && px < r.right
+                        && py >= r.top
+                        && py < r.bottom
+                    {
+                        root = next;
+                        break;
+                    }
+                    next = GetWindow(next, GW_HWNDNEXT);
+                }
+                if root.is_null() {
+                    return 0;
+                }
+            }
             let mut pid = 0u32;
-            GetWindowThreadProcessId(if root.is_null() { hwnd } else { root }, &mut pid);
+            GetWindowThreadProcessId(root, &mut pid);
             pid
         }
     }
@@ -468,13 +502,23 @@ pub mod mousewatch {
     use windows_sys::Win32::System::Threading::GetCurrentThreadId;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         CallNextHookEx, GetMessageW, PostThreadMessageW, SetWindowsHookExW, UnhookWindowsHookEx, HC_ACTION,
-        LLMHF_INJECTED, MSG, MSLLHOOKSTRUCT, WH_MOUSE_LL, WM_MOUSEMOVE, WM_QUIT,
+        LLMHF_INJECTED, MSG, MSLLHOOKSTRUCT, WH_MOUSE_LL, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_MOUSEMOVE, WM_QUIT,
+        WM_RBUTTONDOWN, WM_XBUTTONDOWN,
     };
 
-    pub type Sink = Box<dyn Fn() + Send + Sync>;
+    /// Movimento.
+    pub const KIND_MOVE: u8 = 0;
+    /// Botão apertado (esquerdo, direito, do meio ou lateral): vira o "clique" que quem controla vê.
+    pub const KIND_DOWN: u8 = 1;
+    /// Botão solto ou roda: só conta como uso do mouse.
+    pub const KIND_OTHER: u8 = 2;
 
-    /// No máximo um aviso a cada isto: o portão só precisa saber que continua.
-    const NOTIFY_EVERY_MS: u64 = 100;
+    /// `(x, y, tipo)` em pixels físicos da área de trabalho virtual.
+    pub type Sink = Box<dyn Fn(i32, i32, u8) + Send + Sync>;
+
+    /// Movimento sai no máximo a cada isto: o portão só precisa saber que
+    /// continua, e o cursor desenhado do outro lado anda a ~30 quadros.
+    const NOTIFY_EVERY_MS: u64 = 33;
 
     static ACTIVE: AtomicBool = AtomicBool::new(false);
     static THREAD: AtomicU32 = AtomicU32::new(0);
@@ -490,13 +534,20 @@ pub mod mousewatch {
             if physical {
                 let pt = ((info.pt.x as i64) << 32) | (info.pt.y as u32 as i64);
                 let moved = LAST_PT.swap(pt, Ordering::Relaxed) != pt;
-                if wparam as u32 != WM_MOUSEMOVE || moved {
+                let message = wparam as u32;
+                let kind = match message {
+                    WM_MOUSEMOVE => KIND_MOVE,
+                    WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN => KIND_DOWN,
+                    _ => KIND_OTHER,
+                };
+                if kind != KIND_MOVE || moved {
                     let now = GetTickCount64();
                     let last = LAST_NOTIFY.load(Ordering::Relaxed);
-                    if now.saturating_sub(last) >= NOTIFY_EVERY_MS {
+                    // Clique sempre passa: é ele que vira a animação do outro lado.
+                    if kind == KIND_DOWN || now.saturating_sub(last) >= NOTIFY_EVERY_MS {
                         LAST_NOTIFY.store(now, Ordering::Relaxed);
                         if let Some(sink) = SINK.lock().unwrap().as_ref() {
-                            sink();
+                            sink(info.pt.x, info.pt.y, kind);
                         }
                     }
                 }

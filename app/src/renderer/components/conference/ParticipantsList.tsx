@@ -77,7 +77,7 @@ export function ParticipantsList({ isOpen, onClose }: ParticipantsListProps) {
                   ) : null}
                 </span>
                 {p.isSpeaking ? (
-                  <span className="shrink-0 font-mono text-[0.625rem] uppercase tracking-[0.1em] text-signal">
+                  <span className="shrink-0 font-mono text-[0.625rem] uppercase tracking-[0.1em] text-ink">
                     Falando...
                   </span>
                 ) : null}

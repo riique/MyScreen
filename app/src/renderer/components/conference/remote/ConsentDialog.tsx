@@ -44,9 +44,9 @@ export function ConsentDialog({
         aria-modal="true"
         aria-labelledby="rc-consent-title"
         aria-describedby="rc-consent-body"
-        className="w-full max-w-[30rem] border border-rule-2 bg-sheet shadow-overlay [border-radius:var(--radius-sheet)]"
+        className="w-full max-w-[30rem] bg-paper shadow-overlay [border-radius:var(--radius-sheet)]"
       >
-        <div className="border-b border-rule px-6 py-4">
+        <div className="px-6 pt-5 pb-2">
           <h2 id="rc-consent-title" className="text-[1.0625rem] font-semibold tracking-[-0.015em] text-ink">
             {name} quer controlar seu computador
           </h2>
@@ -65,7 +65,7 @@ export function ConsentDialog({
             Janelas de administrador, a tela de bloqueio e o Ctrl+Alt+Del ficam fora do alcance.
           </p>
         </div>
-        <div className="flex items-center justify-between gap-3 border-t border-rule px-6 py-3.5">
+        <div className="mt-4 flex items-center justify-between gap-3 bg-sheet px-6 py-3.5">
           <span className="font-mono text-[0.75rem] text-ink-3 [font-variant-numeric:tabular-nums]" aria-live="off">
             Recusa sozinho em {left} s
           </span>
@@ -74,14 +74,14 @@ export function ConsentDialog({
               ref={refuseRef}
               type="button"
               onClick={() => onDecide(false)}
-              className="border border-rule-2 bg-sheet px-4 py-2 text-[0.8125rem] font-semibold text-ink transition-colors hover:border-rule-3 hover:bg-band [border-radius:var(--radius-cell)]"
+              className="bg-rule-2 px-4 py-2 text-[0.8125rem] font-semibold text-ink transition-colors hover:bg-rule-3 [border-radius:var(--radius-cell)]"
             >
               Recusar
             </button>
             <button
               type="button"
               onClick={() => onDecide(true)}
-              className="border border-[#b42318] bg-[#b42318] px-4 py-2 text-[0.8125rem] font-semibold text-white transition-colors hover:bg-[#912018] [border-radius:var(--radius-cell)]"
+              className="bg-[#da373c] px-4 py-2 text-[0.8125rem] font-semibold text-white transition-colors hover:bg-[#a12828] [border-radius:var(--radius-cell)]"
             >
               Permitir controle
             </button>

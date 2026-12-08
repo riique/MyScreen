@@ -133,7 +133,7 @@ export function ShareDialog({
         role="dialog"
         aria-modal="true"
         aria-labelledby="share-dialog-title"
-        className="flex max-h-[92vh] w-full max-w-[60rem] flex-col overflow-hidden border border-rule-2 bg-sheet shadow-overlay outline-none [border-radius:var(--radius-sheet)]"
+        className="flex max-h-[92vh] w-full max-w-[60rem] flex-col overflow-hidden bg-paper shadow-overlay outline-none [border-radius:var(--radius-sheet)]"
       >
         <div className="flex items-start justify-between gap-6 px-6 pt-5 pb-3">
           <div className="min-w-0">
@@ -213,7 +213,7 @@ export function ShareDialog({
                       <span
                         className={cn(
                           "truncate text-[0.8125rem] font-medium",
-                          s.id === selectedId ? "text-signal" : "text-ink",
+                          s.id === selectedId ? "text-ink" : "text-ink",
                         )}
                         title={s.name}
                       >
@@ -259,7 +259,7 @@ export function ShareDialog({
           </div>
         </div>
 
-        <div className="flex items-center justify-between gap-3 border-t border-rule px-6 py-4">
+        <div className="flex items-center justify-between gap-3 bg-sheet px-6 py-4">
           <p className="min-w-0 truncate text-[0.8125rem] text-ink-3">
             {selected ? (
               <>
@@ -273,7 +273,7 @@ export function ShareDialog({
             <button
               type="button"
               onClick={onClose}
-              className="border border-rule-2 bg-sheet px-4 py-2.5 text-[0.875rem] font-semibold text-ink transition-colors hover:border-rule-3 hover:bg-band [border-radius:var(--radius-sheet)]"
+              className="bg-rule-2 px-4 py-2.5 text-[0.875rem] font-semibold text-ink transition-colors hover:bg-rule-3 [border-radius:var(--radius-sheet)]"
             >
               Cancelar
             </button>
@@ -285,7 +285,7 @@ export function ShareDialog({
                 if (!selected) return;
                 onConfirm({ ...settings, lastSourceId: selected.id }, selected, audio);
               }}
-              className="inline-flex items-center justify-center gap-2 border border-signal bg-signal px-5 py-2.5 text-[0.875rem] font-semibold text-on-signal transition-colors hover:border-signal-2 hover:bg-signal-2 disabled:cursor-not-allowed disabled:opacity-50 [border-radius:var(--radius-sheet)]"
+              className="inline-flex items-center justify-center gap-2 bg-signal px-5 py-2.5 text-[0.875rem] font-semibold text-on-signal transition-colors hover:bg-signal-2 disabled:cursor-not-allowed disabled:opacity-50 [border-radius:var(--radius-sheet)]"
             >
               <MonitorUp size={17} strokeWidth={1.75} aria-hidden />
               {live ? "Trocar" : "Compartilhar"}
@@ -316,7 +316,7 @@ function TabButton({
       onClick={onClick}
       className={cn(
         "flex h-8 items-center gap-1.5 border px-3 text-[0.8125rem] font-medium transition-colors [border-radius:var(--radius-cell)]",
-        active ? "border-signal-line bg-signal-wash text-signal" : "border-transparent text-ink-2 hover:bg-band hover:text-ink",
+        active ? "border-signal-line bg-signal-wash text-ink" : "border-transparent text-ink-2 hover:bg-band hover:text-ink",
       )}
     >
       {children}

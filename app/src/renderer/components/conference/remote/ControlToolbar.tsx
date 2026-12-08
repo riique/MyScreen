@@ -131,7 +131,7 @@ export function ControllingPill({
       role="status"
       className="mr-1 flex h-9 min-w-0 items-center gap-1 border border-rule-2 bg-sheet pr-1 pl-2.5 text-[0.8125rem] text-ink [border-radius:var(--radius-cell)]"
     >
-      <MousePointer2 size={14} strokeWidth={2} aria-hidden className="shrink-0 text-signal" />
+      <MousePointer2 size={14} strokeWidth={2} aria-hidden className="shrink-0 text-ink" />
       <span className="max-w-[14rem] truncate font-medium" title={CONTROL_HINT}>
         Controlando a tela de {state.targetName}
       </span>
@@ -157,7 +157,7 @@ export function ControllingPill({
       <button
         type="button"
         onClick={onStop}
-        className="ml-0.5 flex h-7 items-center gap-1 bg-[#b42318] px-2.5 text-[0.75rem] font-semibold text-white transition-colors hover:bg-[#912018] [border-radius:var(--radius-cell)]"
+        className="ml-0.5 flex h-7 items-center gap-1 bg-[#b42318] px-2.5 text-[0.75rem] font-semibold text-white transition-colors hover:bg-[#a12828] [border-radius:var(--radius-cell)]"
       >
         <X size={13} strokeWidth={2} aria-hidden />
         Soltar

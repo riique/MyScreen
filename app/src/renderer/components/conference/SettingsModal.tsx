@@ -139,9 +139,9 @@ export function SettingsModal({
         aria-labelledby={TITLE_ID}
         aria-describedby={DESCRIPTION_ID}
         tabIndex={-1}
-        className="max-h-[92dvh] w-full max-w-[46rem] overflow-y-auto border border-rule-2 bg-sheet shadow-overlay sm:[border-radius:var(--radius-sheet)]"
+        className="max-h-[92dvh] w-full max-w-[46rem] overflow-y-auto bg-paper shadow-overlay sm:[border-radius:var(--radius-sheet)]"
       >
-        <div className="flex items-start justify-between gap-6 border-b border-rule px-5 py-4 sm:px-6">
+        <div className="flex items-start justify-between gap-6 px-5 pt-5 pb-2 sm:px-6">
           <div className="min-w-0">
             <h2
               id={TITLE_ID}

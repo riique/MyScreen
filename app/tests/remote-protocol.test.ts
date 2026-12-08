@@ -18,6 +18,7 @@ import {
   sessionTag,
   type InputEvent,
 } from "@shared/remote/protocol";
+import { fromPhysical, toPhysical } from "@shared/remote/geometry";
 
 const ID = "AAECAwQFBgcICQoLDA0ODw"; // bytes 0..15
 const PUBLIC_KEY = "B" + "A".repeat(86);
@@ -189,5 +190,36 @@ describe("rc.ctl clip", () => {
     expect(parseCtl(ok)).toEqual(ok);
     expect(parseCtl({ ...ok, ok: "sim" })).toBeNull();
     expect(parseCtl({ ...ok, clipId: "../x" })).toBeNull();
+  });
+});
+
+describe("rc.ctl pointer", () => {
+  const sessionId = "EBESExQVFhcYGRobHB0eHw";
+  it("aceita o cursor de quem é controlado, com e sem clique", () => {
+    const enc = (m: unknown) => new TextEncoder().encode(JSON.stringify(m));
+    expect(parseCtl(enc({ t: "pointer", sessionId, x: 10, y: 65535 }))).toEqual({ t: "pointer", sessionId, x: 10, y: 65535 });
+    expect(parseCtl(enc({ t: "pointer", sessionId, x: 0, y: 0, click: true }))).toEqual({
+      t: "pointer",
+      sessionId,
+      x: 0,
+      y: 0,
+      click: true,
+    });
+  });
+  it("recusa coordenada fora do quadro e clique que não é true", () => {
+    const enc = (m: unknown) => new TextEncoder().encode(JSON.stringify(m));
+    expect(parseCtl(enc({ t: "pointer", sessionId, x: 65536, y: 0 }))).toBeNull();
+    expect(parseCtl(enc({ t: "pointer", sessionId, x: -1, y: 0 }))).toBeNull();
+    expect(parseCtl(enc({ t: "pointer", sessionId, x: 1, y: 1, click: 1 }))).toBeNull();
+  });
+});
+
+describe("fromPhysical", () => {
+  const display = { x: -1920, y: 0, w: 1920, h: 1080 };
+  it("é o inverso de toPhysical nos cantos e some fora do monitor", () => {
+    expect(fromPhysical(-1920, 0, display)).toEqual([0, 0]);
+    expect(fromPhysical(-1, 1079, display)).toEqual([65535, 65535]);
+    expect(toPhysical(...fromPhysical(-960, 540, display)!, display)).toEqual([-960, 540]);
+    expect(fromPhysical(0, 0, display)).toBeNull();
   });
 });

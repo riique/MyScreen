@@ -21,6 +21,7 @@ import { isProof, unattendedChallengeMessage } from "../shared/remote/unattended
 import { nativeModulePath } from "./audio";
 import { appImage } from "./icons";
 import { HELPER_FLAG, PARENT_FLAG } from "./inputHelper";
+import { movePeerCursor, startPeerCursor, stopPeerCursor } from "./peerCursor";
 import { RemoteAdmin } from "./remoteAdmin";
 import { readRichClipboard, writeClipboardFiles, writeClipboardImage } from "./remoteClipboard";
 import { RemoteGate, type HostShare, type InjectCommand, type SessionInfo, type UnattendedVerifier } from "./remoteGate";
@@ -45,7 +46,8 @@ type WorkerMessage =
   | { type: "blocked" }
   | { type: "forward"; cmd: InjectCommand }
   | { type: "hookKey"; scancode: number; down: boolean }
-  | { type: "localMouse" }
+  /** Mouse físico daqui; `x`/`y` em pixels físicos (módulo nativo antigo não manda). */
+  | { type: "localMouse"; x?: number; y?: number; down?: boolean }
   | { type: "hook-error"; message: string }
   | { type: "dryrun"; cmd: InjectCommand }
   | { type: "elevate"; ok: boolean; error: string | null };
@@ -103,7 +105,7 @@ function ensureChild(): UtilityProcess {
         gate.blocked();
         break;
       case "localMouse":
-        gate.localMouse();
+        gate.localMouse(msg.x, msg.y, msg.down === true);
         break;
       case "forward":
         elevatedLink?.write(`${JSON.stringify(msg.cmd)}\n`);
@@ -244,6 +246,7 @@ const gate: RemoteGate = new RemoteGate({
   },
   closeConsent: (reqId) => sendToMain("remote:consentClosed", reqId),
   sessionChanged: (info, ended) => onSessionChanged(info, ended ?? null),
+  peerPointer: (px, py, click) => movePeerCursor(px, py, click),
 });
 
 const admin = new RemoteAdmin({
@@ -375,6 +378,8 @@ function onSessionChanged(info: SessionInfo | null, ended: RemoteSessionEvent["e
   if (!info || info.paused) admin.stop();
   const event: RemoteSessionEvent = { session: info, ended };
   sendToMain("remote:session", event);
+  if (info) startPeerCursor(info.name);
+  else stopPeerCursor();
   syncWatch(info !== null);
   child?.postMessage({ type: "localWatch", on: info !== null });
   syncPanic(info !== null);

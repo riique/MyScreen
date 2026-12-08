@@ -1,15 +1,29 @@
-import { Eye, EyeOff, KeyRound } from "lucide-react";
+import { Eye, EyeOff, KeyRound, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { AppSettings, ThemePreference, UpdateStatus } from "@shared/ipc";
 import { UNATTENDED_PASSWORD_MAX, UNATTENDED_PASSWORD_MIN } from "@shared/remote/unattendedAuth";
-import { CheckCell, ChoiceRow, Field, inputClass } from "@/components/sheet";
+import { Button, CheckCell, ChoiceRow, Field, inputClass } from "@/components/sheet";
+import { DownloadFacts, ProgressBar } from "@/components/UpdateProgress";
 import { readThemePreference, setThemePreference } from "@/lib/theme";
 import { setServerUrlCache } from "@/platform";
 
+type Section = "tema" | "servidor" | "atalhos" | "controle" | "audios" | "updates";
+
+const NAV: ({ heading: string } | { id: Section; label: string })[] = [
+  { heading: "App" },
+  { id: "tema", label: "Aparência" },
+  { id: "atalhos", label: "Atalhos globais" },
+  { id: "controle", label: "Controle remoto" },
+  { id: "audios", label: "Áudios na chamada" },
+  { heading: "Sistema" },
+  { id: "servidor", label: "Servidor" },
+  { id: "updates", label: "Atualizações" },
+];
+
 /**
- * Configurações do app: servidor (para quem hospeda o próprio MyScreen), tema,
- * atalhos globais, áudios da chamada e atualizações. Fica na home: trocar de servidor no meio de uma sala não
- * faz sentido.
+ * Configurações do app, num modal grande no jeito do Discord: a lista de
+ * seções à esquerda e a seção aberta à direita. Fica na Início: trocar de
+ * servidor no meio de uma sala não faz sentido.
  */
 export function AppSettingsDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   const [settings, setSettings] = useState<AppSettings | null>(null);
@@ -17,6 +31,7 @@ export function AppSettingsDialog({ open, onClose }: { open: boolean; onClose: (
   const [serverError, setServerError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [theme, setTheme] = useState<ThemePreference>(readThemePreference);
+  const [section, setSection] = useState<Section>("tema");
   const panelRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -72,6 +87,8 @@ export function AppSettingsDialog({ open, onClose }: { open: boolean; onClose: (
     if (r.ok) setSettings(r.data);
   }
 
+  const current = NAV.find((n): n is { id: Section; label: string } => "id" in n && n.id === section);
+
   return (
     <div
       className="fixed inset-0 z-[100] flex items-center justify-center bg-scrim p-6"
@@ -85,127 +102,155 @@ export function AppSettingsDialog({ open, onClose }: { open: boolean; onClose: (
         role="dialog"
         aria-modal="true"
         aria-labelledby="app-settings-title"
-        className="max-h-[90vh] w-full max-w-[38rem] overflow-y-auto border border-rule-2 bg-sheet shadow-overlay [border-radius:var(--radius-sheet)]"
+        className="flex h-[min(44rem,90vh)] w-full max-w-[62rem] overflow-hidden bg-paper shadow-overlay [border-radius:var(--radius-sheet)] focus:outline-none"
       >
-        <div className="flex items-start justify-between gap-6 border-b border-rule px-6 py-4">
-          <h2 id="app-settings-title" className="text-[1.0625rem] font-semibold tracking-[-0.015em] text-ink">
+        <nav aria-label="Seções das configurações" className="flex w-60 shrink-0 flex-col gap-0.5 overflow-y-auto bg-sheet px-3 py-6">
+          <h2 id="app-settings-title" className="sr-only">
             Configurações
           </h2>
-          <button
-            type="button"
-            onClick={onClose}
-            className="shrink-0 border border-rule-2 px-2.5 py-1 text-[0.8125rem] text-ink-2 transition-colors hover:bg-band hover:text-ink [border-radius:var(--radius-cell)]"
-          >
-            Concluído
-          </button>
-        </div>
+          {NAV.map((n) =>
+            "heading" in n ? (
+              <span key={n.heading} className="mt-3 px-2.5 pb-1 text-[0.6875rem] font-bold tracking-[0.04em] text-ink-3 uppercase first:mt-0">
+                {n.heading}
+              </span>
+            ) : (
+              <button
+                key={n.id}
+                type="button"
+                aria-current={section === n.id ? "page" : undefined}
+                onClick={() => setSection(n.id)}
+                className={
+                  section === n.id
+                    ? "h-8 bg-signal-wash px-2.5 text-left text-[0.9375rem] font-medium text-ink [border-radius:6px]"
+                    : "h-8 px-2.5 text-left text-[0.9375rem] font-medium text-ink-2 transition-colors hover:bg-band hover:text-ink [border-radius:6px]"
+                }
+              >
+                {n.label}
+              </button>
+            ),
+          )}
+        </nav>
 
-        <div className="space-y-7 px-6 py-5">
-          <form onSubmit={saveServer}>
-            <Field
-              label="Servidor"
-              htmlFor="set-server"
-              error={serverError ?? undefined}
-              hint={
-                saved
-                  ? "Salvo. As próximas salas usam este servidor."
-                  : "O endereço do seu MyScreen (o mesmo do site). Quem hospeda o próprio servidor troca aqui."
-              }
+        <div className="min-w-0 flex-1 overflow-y-auto px-10 py-8">
+          <div className="flex items-start justify-between gap-6">
+            <h3 className="text-[1.25rem] font-bold tracking-[-0.01em] text-ink">{current?.label}</h3>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Fechar configurações"
+              className="flex shrink-0 flex-col items-center gap-1 text-[0.6875rem] font-semibold text-ink-3 transition-colors hover:text-ink"
             >
-              <div className="flex gap-2">
-                <input
-                  id="set-server"
-                  value={server}
-                  onChange={(e) => {
-                    setServer(e.target.value);
-                    setSaved(false);
+              <span className="flex size-9 items-center justify-center rounded-full border-2 border-current">
+                <X size={17} strokeWidth={2} aria-hidden />
+              </span>
+              ESC
+            </button>
+          </div>
+
+          <div className="mt-6 max-w-[40rem] space-y-6">
+            {section === "tema" ? (
+              <div>
+                <span className="label-col">Tema</span>
+                <ChoiceRow
+                  className="mt-2"
+                  name="set-theme"
+                  ariaLabel="Tema"
+                  value={theme}
+                  onChange={(v) => {
+                    const pref = v as ThemePreference;
+                    setTheme(pref);
+                    setThemePreference(pref);
                   }}
-                  spellCheck={false}
-                  autoComplete="off"
-                  className={`${inputClass} font-mono`}
+                  options={[
+                    { value: "dark", label: "Escuro" },
+                    { value: "light", label: "Claro" },
+                    { value: "system", label: "Seguir o Windows" },
+                  ]}
                 />
-                <button
-                  type="submit"
-                  disabled={!settings || server === settings.serverUrl}
-                  className="shrink-0 border border-signal bg-signal px-4 text-[0.8125rem] font-semibold text-on-signal transition-colors hover:bg-signal-2 disabled:opacity-40 [border-radius:var(--radius-cell)]"
-                >
-                  Salvar
-                </button>
               </div>
-            </Field>
-          </form>
+            ) : null}
 
-          <div>
-            <span className="label-col">Tema</span>
-            <ChoiceRow
-              className="mt-2"
-              name="set-theme"
-              ariaLabel="Tema"
-              value={theme}
-              onChange={(v) => {
-                const pref = v as ThemePreference;
-                setTheme(pref);
-                setThemePreference(pref);
-              }}
-              options={[
-                { value: "system", label: "Seguir o Windows" },
-                { value: "light", label: "Claro" },
-                { value: "dark", label: "Escuro" },
-              ]}
-            />
-          </div>
+            {section === "servidor" ? (
+              <form onSubmit={saveServer}>
+                <Field
+                  label="Endereço do servidor"
+                  htmlFor="set-server"
+                  error={serverError ?? undefined}
+                  hint={
+                    saved
+                      ? "Salvo. As próximas salas usam este servidor."
+                      : "O endereço do seu MyScreen (o mesmo do site). Quem hospeda o próprio servidor troca aqui."
+                  }
+                >
+                  <div className="flex gap-2">
+                    <input
+                      id="set-server"
+                      value={server}
+                      onChange={(e) => {
+                        setServer(e.target.value);
+                        setSaved(false);
+                      }}
+                      spellCheck={false}
+                      autoComplete="off"
+                      className={`${inputClass} font-mono`}
+                    />
+                    <Button type="submit" tone="primary" disabled={!settings || server === settings.serverUrl}>
+                      Salvar
+                    </Button>
+                  </div>
+                </Field>
+              </form>
+            ) : null}
 
-          <div>
-            <h3 className="border-b border-rule pb-2 text-[0.875rem] font-semibold text-ink">Atalhos globais</h3>
-            <CheckCell
-              name="set-shortcuts"
-              checked={settings?.shortcutsEnabled ?? true}
-              disabled={!settings}
-              onChange={(v) => void toggleShortcuts(v)}
-              label="Ligar atalhos durante a chamada"
-              note="Funcionam com o app fora de foco: Ctrl+Shift+M (microfone), Ctrl+Shift+V (câmera), Ctrl+Shift+S (parar a tela)."
-            />
-          </div>
+            {section === "atalhos" ? (
+              <CheckCell
+                name="set-shortcuts"
+                checked={settings?.shortcutsEnabled ?? true}
+                disabled={!settings}
+                onChange={(v) => void toggleShortcuts(v)}
+                label="Ligar atalhos durante a chamada"
+                note="Funcionam com o app fora de foco: Ctrl+Shift+M (microfone), Ctrl+Shift+V (câmera), Ctrl+Shift+S (parar a tela)."
+              />
+            ) : null}
 
-          <div>
-            <h3 className="border-b border-rule pb-2 text-[0.875rem] font-semibold text-ink">Controle remoto</h3>
-            <CheckCell
-              name="set-remote-disabled"
-              checked={settings?.remoteControlDisabled ?? false}
-              disabled={!settings}
-              onChange={(v) => void toggleRemoteDisabled(v)}
-              label="Nunca aceitar pedidos de controle"
-              note="Com a tela inteira no ar, quem está na sala pode pedir para controlar o seu mouse e teclado — só com o seu clique em “Permitir”. Ligado, ninguém nem vê a opção de pedir. Durante um controle, Ctrl+Alt+Shift+S encerra na hora."
-            />
-            <UnattendedAccessRow
-              settings={settings}
-              onUpdated={(next) => setSettings(next)}
-            />
-          </div>
+            {section === "controle" ? (
+              <div>
+                <CheckCell
+                  name="set-remote-disabled"
+                  checked={settings?.remoteControlDisabled ?? false}
+                  disabled={!settings}
+                  onChange={(v) => void toggleRemoteDisabled(v)}
+                  label="Nunca aceitar pedidos de controle"
+                  note="Com a tela inteira no ar, quem está na sala pode pedir para controlar o seu mouse e teclado — só com o seu clique em “Permitir”. Ligado, ninguém nem vê a opção de pedir. Durante um controle, Ctrl+Alt+Shift+S encerra na hora."
+                />
+                <UnattendedAccessRow settings={settings} onUpdated={(next) => setSettings(next)} />
+              </div>
+            ) : null}
 
-          <div>
-            <h3 className="border-b border-rule pb-2 text-[0.875rem] font-semibold text-ink">Áudios na chamada</h3>
-            <CheckCell
-              name="set-soundboard"
-              checked={settings?.soundboardEnabled ?? false}
-              disabled={!settings}
-              onChange={(v) => void toggleSoundboard(v)}
-              label="Mostrar o botão de áudios na sala"
-              note="Dentro da sala aparece um botão com os áudios do servidor. O que você tocar, todo mundo na chamada escuta — tenha ou não o botão ligado."
-            />
-          </div>
+            {section === "audios" ? (
+              <CheckCell
+                name="set-soundboard"
+                checked={settings?.soundboardEnabled ?? false}
+                disabled={!settings}
+                onChange={(v) => void toggleSoundboard(v)}
+                label="Mostrar o botão de áudios na sala"
+                note="Dentro da sala aparece um botão com os áudios do servidor. O que você tocar, todo mundo na chamada escuta — tenha ou não o botão ligado."
+              />
+            ) : null}
 
-          <div>
-            <h3 className="border-b border-rule pb-2 text-[0.875rem] font-semibold text-ink">Atualizações</h3>
-            <UpdatesRow />
-            <CheckCell
-              name="set-auto-update"
-              checked={settings?.autoDownloadUpdates ?? true}
-              disabled={!settings}
-              onChange={(v) => void toggleAutoDownload(v)}
-              label="Baixar atualizações automaticamente"
-              note="Baixa em segundo plano assim que sai uma versão nova. Instalar continua sendo com você: nunca no meio de uma chamada."
-            />
+            {section === "updates" ? (
+              <div>
+                <UpdatesRow />
+                <CheckCell
+                  name="set-auto-update"
+                  checked={settings?.autoDownloadUpdates ?? true}
+                  disabled={!settings}
+                  onChange={(v) => void toggleAutoDownload(v)}
+                  label="Baixar atualizações automaticamente"
+                  note="Baixa em segundo plano assim que sai uma versão nova. Instalar continua sendo com você: nunca no meio de uma chamada."
+                />
+              </div>
+            ) : null}
           </div>
         </div>
       </div>
@@ -290,7 +335,7 @@ function UnattendedAccessRow({
   }
 
   return (
-    <div className="border-t border-rule px-5 py-3.5">
+    <div className="mt-4 bg-sheet p-5 [border-radius:var(--radius-sheet)]">
       <div className="flex items-start justify-between gap-4">
         <div className="min-w-0">
           <div className="flex items-center gap-2">
@@ -331,7 +376,7 @@ function UnattendedAccessRow({
                 setError(null);
                 setEditing(true);
               }}
-              className="border border-rule-2 bg-sheet px-3.5 py-1.5 text-[0.8125rem] font-semibold text-ink transition-colors hover:border-rule-3 hover:bg-band disabled:opacity-45 [border-radius:var(--radius-cell)]"
+              className="bg-rule-2 px-3.5 py-1.5 text-[0.8125rem] font-semibold text-ink transition-colors hover:bg-rule-3 disabled:opacity-45 [border-radius:var(--radius-cell)]"
             >
               {enabled ? "Alterar senha" : "Definir senha"}
             </button>
@@ -340,7 +385,7 @@ function UnattendedAccessRow({
                 type="button"
                 disabled={!settings || busy}
                 onClick={() => void remove()}
-                className="border border-alert-line bg-sheet px-3 py-1.5 text-[0.8125rem] font-semibold text-alert transition-colors hover:bg-alert-wash disabled:opacity-45 [border-radius:var(--radius-cell)]"
+                className="border border-alert-line bg-transparent px-3 py-1.5 text-[0.8125rem] font-semibold text-alert transition-colors hover:bg-alert-wash disabled:opacity-45 [border-radius:var(--radius-cell)]"
               >
                 Remover
               </button>
@@ -410,14 +455,14 @@ function UnattendedAccessRow({
               type="button"
               disabled={busy}
               onClick={closeEditor}
-              className="border border-rule-2 bg-sheet px-3.5 py-1.5 text-[0.8125rem] font-semibold text-ink transition-colors hover:border-rule-3 hover:bg-band disabled:opacity-45 [border-radius:var(--radius-cell)]"
+              className="bg-rule-2 px-3.5 py-1.5 text-[0.8125rem] font-semibold text-ink transition-colors hover:bg-rule-3 disabled:opacity-45 [border-radius:var(--radius-cell)]"
             >
               Cancelar
             </button>
             <button
               type="submit"
               disabled={busy || !password || !confirm}
-              className="border border-signal bg-signal px-4 py-1.5 text-[0.8125rem] font-semibold text-on-signal transition-colors hover:bg-signal-2 disabled:opacity-45 [border-radius:var(--radius-cell)]"
+              className="bg-signal px-4 py-1.5 text-[0.8125rem] font-semibold text-on-signal transition-colors hover:bg-signal-2 disabled:opacity-45 [border-radius:var(--radius-cell)]"
             >
               {busy ? "Salvando…" : "Salvar senha"}
             </button>
@@ -446,13 +491,11 @@ function UpdatesRow() {
         ? "Você está na versão mais recente."
         : status.state === "available"
           ? `A versão ${status.version} está disponível.`
-          : status.state === "downloading"
-            ? `Baixando atualização… ${status.percent}%`
-            : status.state === "ready"
-              ? `A versão ${status.version} foi baixada e está pronta.`
-              : status.state === "error"
-                ? status.message
-                : "Procure versão nova quando quiser.";
+          : status.state === "ready"
+            ? `A versão ${status.version} foi baixada e está pronta. Você está na ${version}.`
+            : status.state === "error"
+              ? status.message
+              : "Procure versão nova quando quiser.";
 
   const button =
     status.state === "available"
@@ -467,30 +510,40 @@ function UpdatesRow() {
   const primary = status.state === "available" || status.state === "ready";
 
   return (
-    <div className="flex items-center justify-between gap-4 border-b border-rule px-5 py-3.5">
-      <div className="min-w-0">
-        <p className="text-[0.875rem] text-ink">
-          MyScreen <span className="font-mono text-[0.8125rem] text-ink-2">{version ? `v${version}` : ""}</span>
-        </p>
-        <p
-          aria-live="polite"
-          className={`mt-0.5 text-[0.8125rem] leading-[1.5] ${status.state === "error" ? "text-warn" : "text-ink-3"}`}
-        >
-          {text}
-        </p>
-      </div>
-      <button
-        type="button"
-        onClick={button.onClick}
-        disabled={"disabled" in button ? button.disabled : false}
-        className={
-          primary
-            ? "shrink-0 border border-signal bg-signal px-4 py-2 text-[0.8125rem] font-semibold text-on-signal transition-colors hover:bg-signal-2 [border-radius:var(--radius-cell)]"
-            : "shrink-0 border border-rule-2 bg-sheet px-4 py-2 text-[0.8125rem] font-semibold text-ink transition-colors hover:border-rule-3 hover:bg-band disabled:opacity-45 [border-radius:var(--radius-cell)]"
-        }
-      >
-        {button.label}
-      </button>
+    <div className="mb-2 bg-sheet p-5 [border-radius:var(--radius-sheet)]">
+      {status.state === "downloading" ? (
+        <div aria-live="polite" className="flex flex-col gap-2.5">
+          <p className="flex items-baseline gap-3">
+            <span className="flex-1 text-[0.9375rem] font-semibold text-ink">
+              Baixando {status.version ? `a versão ${status.version}` : "a atualização"}
+            </span>
+            <span className="text-[0.9375rem] font-semibold text-ink tabular-nums">{status.percent}%</span>
+          </p>
+          <ProgressBar percent={status.percent} label={`Download da atualização: ${status.percent}%`} />
+          <DownloadFacts status={status} className="flex flex-wrap gap-x-4 text-[0.8125rem] text-ink-2" />
+        </div>
+      ) : (
+        <div className="flex items-center justify-between gap-4">
+          <div className="min-w-0">
+            <p className="text-[0.9375rem] font-medium text-ink">
+              MyScreen <span className="font-mono text-[0.8125rem] text-ink-2">{version ? `v${version}` : ""}</span>
+            </p>
+            <p
+              aria-live="polite"
+              className={`mt-0.5 text-[0.8125rem] leading-[1.5] ${status.state === "error" ? "text-warn" : "text-ink-3"}`}
+            >
+              {text}
+            </p>
+          </div>
+          <Button
+            tone={primary ? "primary" : "secondary"}
+            onClick={button.onClick}
+            disabled={"disabled" in button ? button.disabled : false}
+          >
+            {button.label}
+          </Button>
+        </div>
+      )}
     </div>
   );
 }

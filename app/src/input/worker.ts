@@ -126,8 +126,16 @@ function setHook(on: boolean): void {
 function setLocalWatch(on: boolean): void {
   if (on === localWatchOn || !native || dryRun) return;
   try {
-    if (on) native.startMouseWatch(() => parent.postMessage({ type: "localMouse" }));
-    else native.stopMouseWatch();
+    if (on) {
+      native.startMouseWatch((point) => {
+        const [x, y, kind] = Array.isArray(point) ? point : [];
+        parent.postMessage(
+          Number.isInteger(x) && Number.isInteger(y)
+            ? { type: "localMouse", x, y, down: kind === 1 }
+            : { type: "localMouse" },
+        );
+      });
+    } else native.stopMouseWatch();
     localWatchOn = on;
   } catch (error) {
     parent.postMessage({ type: "error", message: error instanceof Error ? error.message : String(error) });

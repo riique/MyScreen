@@ -44,7 +44,7 @@ export function Cell({
         <span
           className={cn(
             "font-mono leading-none [font-variant-numeric:tabular-nums]",
-            emphasis ? "text-[1.0625rem] font-medium text-signal" : "text-[1.0625rem] text-ink",
+            emphasis ? "text-[1.0625rem] font-medium text-ink" : "text-[1.0625rem] text-ink",
             amended && "amended",
           )}
         >
@@ -113,7 +113,7 @@ export function Choice({
       <span
         className={cn(
           "font-mono text-[0.8125rem] font-medium leading-none [font-variant-numeric:tabular-nums]",
-          checked ? "text-signal" : "text-ink-2 group-hover:text-ink",
+          checked ? "text-ink" : "text-ink-2 group-hover:text-ink",
         )}
       >
         {label}

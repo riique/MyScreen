@@ -60,7 +60,6 @@ import {
 import { ChatSidebar } from "./ChatSidebar";
 import { useRoomChat } from "./useRoomChat";
 import { MediaControls } from "./MediaControls";
-import { ParticipantsList } from "./ParticipantsList";
 import { ParticipantVolume, applySavedVolume } from "./ParticipantVolume";
 import { SettingsModal, type MediaSettings } from "./SettingsModal";
 import { ShareDialog } from "./ShareDialog";
@@ -94,7 +93,6 @@ import {
   type CaptureSettings,
   type SystemAudioPrefs,
 } from "@/components/capture/capturePrefs";
-import { ThemeToggle } from "@/components/ThemeToggle";
 import { LogoMark } from "@/components/Logo";
 import { buttonClass } from "@/components/sheet";
 import { cn } from "@/lib/utils";
@@ -103,23 +101,20 @@ import { chooseScreenCodec, isSvcCodec } from "@shared/codec";
 import { usePlatform } from "@/platform";
 import {
   Activity,
-  Check,
   Columns2,
   ExternalLink,
   KeyRound,
-  Link2,
   LoaderCircle,
   Lock,
   Maximize2,
   Monitor,
-  MessageSquare,
   MicOff,
   MonitorUp,
+  MoreHorizontal,
   MousePointer2,
   PictureInPicture2,
   Pin,
   PinOff,
-  Users,
   Video,
   X,
   EyeOff,
@@ -287,7 +282,7 @@ export function ConferenceRoom({
 
 type SystemAudioHandle = { track: MediaStreamTrack; close(): void };
 
-function ConferenceStage({
+export function ConferenceStage({
   roomId,
   token,
   onLeave,
@@ -343,8 +338,8 @@ function ConferenceStage({
   const switchingRef = useRef(false);
   const [audioCaps, setAudioCaps] = useState<AudioCapabilities | null>(null);
 
-  const [panel, setPanel] = useState<Panel | null>(null);
-  // Qual trilha o painel de estatísticas mede; null segue a que está em foco.
+  // Painel de estatísticas à direita, dentro da chamada; `statsKey` null segue o destaque.
+  const [statsOpen, setStatsOpen] = useState(false);
   const [statsKey, setStatsKey] = useState<string | null>(null);
 
   // O chat vive aqui, e não no painel: o painel desmonta ao fechar.
@@ -352,12 +347,7 @@ function ConferenceStage({
   // Histórico guardado no servidor + o que chega ao vivo; apagar vale para todos.
   const roomChat = useRoomChat({ room, roomId, roomToken: token, live: chat.chatMessages, sendLive: chat.send });
   const [chatDraft, setChatDraft] = useState("");
-  const [chatSeen, setChatSeen] = useState(0);
   const chatCount = chat.chatMessages.length;
-  useEffect(() => {
-    if (panel === "chat") setChatSeen(chatCount);
-  }, [panel, chatCount]);
-  const chatUnread = panel === "chat" ? 0 : Math.max(0, chatCount - chatSeen);
 
   // Mensagem nova com a janela fora de foco: notificação do Windows.
   const notifiedCount = useRef(chatCount);
@@ -1132,10 +1122,59 @@ function ConferenceStage({
   const gridTiles = [...screenShareRefs.filter(isLeftShare), ...cameraTiles];
   const focusKeys = focusTiles.map(tileKey);
   const focus = focusTiles[0];
-  const strip = focus ? allTiles.filter((t) => !focusKeys.includes(tileKey(t))) : [];
+
+  /* Destaque ou grade, como no Discord: o destaque ocupa a chamada inteira;
+     um clique nele mostra todos em grade, e um clique num quadro da grade o
+     põe em destaque. Tela nova no ar volta ao destaque sozinha. */
+  const [view, setView] = useState<"focus" | "grid">("focus");
+  const autoFocusKey = autoFocus ? tileKey(autoFocus) : null;
+  useEffect(() => {
+    if (autoFocusKey) setView("focus");
+  }, [autoFocusKey]);
+  const showFocus = view === "focus" && focus !== undefined;
+
+  /* Altura da chamada: a divisória entre a chamada e o chat arrasta (e as
+     setas do teclado mexem nela). Fica guardada para a próxima sala. */
+  const [callH, setCallH] = useState(readCallHeight);
+  const clampCallH = useCallback(
+    (h: number) => Math.round(Math.max(CALL_MIN_H, Math.min(window.innerHeight - 48 - CHAT_MIN_H, h))),
+    [],
+  );
+  const dragRef = useRef<{ y: number; h: number } | null>(null);
+  useEffect(() => {
+    const onResize = () => setCallH((h) => clampCallH(h));
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, [clampCallH]);
+  useEffect(() => {
+    const t = setTimeout(() => writeCallHeight(callH), 300);
+    return () => clearTimeout(t);
+  }, [callH]);
+
+  /* Os controles da chamada só aparecem com o mouse mexendo sobre ela; parado
+     um instante (ou fora dela), somem. Com um menu deles aberto, ou o mouse em
+     cima deles, ficam. */
+  const [awake, setAwake] = useState(true);
+  const idleTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const overDock = useRef(false);
+  const sleepSoon = useCallback(() => {
+    clearTimeout(idleTimer.current);
+    idleTimer.current = setTimeout(() => {
+      if (!overDock.current) setAwake(false);
+    }, CONTROLS_IDLE_MS);
+  }, []);
+  const wake = useCallback(() => {
+    setAwake(true);
+    sleepSoon();
+  }, [sleepSoon]);
+  useEffect(() => {
+    sleepSoon();
+    return () => clearTimeout(idleTimer.current);
+  }, [sleepSoon]);
 
   const togglePin = useCallback((key: string) => {
     setPinned((current) => (current.includes(key) ? current.filter((k) => k !== key) : [key]));
+    setView("focus");
   }, []);
 
   const focusKeysJoined = focusKeys.join("|");
@@ -1143,6 +1182,7 @@ function ConferenceStage({
     (key: string) => {
       const base = focusKeysJoined ? focusKeysJoined.split("|") : [];
       setPinned(base.includes(key) ? base : [...base, key]);
+      setView("focus");
     },
     [focusKeysJoined],
   );
@@ -1323,7 +1363,12 @@ function ConferenceStage({
     [remoteViewer],
   );
 
-  const tileProps = {
+  const tileProps: TileShared = {
+    awake,
+    onStats: (key: string) => {
+      setStatsKey(key);
+      setStatsOpen(true);
+    },
     pinnedKeys: pinned,
     canSideBySide: focus !== undefined,
     onSideBySide: addSideBySide,
@@ -1338,29 +1383,25 @@ function ConferenceStage({
     leftShares,
   };
 
+  const callRef = useRef<HTMLElement>(null);
+  const callFullscreen = fullscreenEl !== null && fullscreenEl === callRef.current;
+
   return (
     <div ref={shellRef} className="fixed inset-0 z-50 flex flex-col overscroll-none bg-paper text-ink">
-      {/* --- Barra superior (área de arrastar da janela) ----------------- */}
-      <header className="app-drag titlebar-pad flex h-12 shrink-0 items-center justify-between gap-3 border-b border-rule bg-sheet pl-4">
+      {/* --- Barra de título (área de arrastar da janela) --------------- */}
+      <header className="app-drag titlebar-pad flex h-12 shrink-0 items-center justify-between gap-3 bg-band-2 pl-4">
         <div className="flex min-w-0 items-center gap-3">
           <LogoMark live={isScreenSharing} className="size-[22px]" />
-          <span className="flex min-w-0 items-center gap-2">
-            <span className="truncate text-[0.875rem] font-medium tracking-[-0.01em] text-ink">{roomLabel}</span>
-            <span
-              aria-hidden
-              title={reconnecting ? "Reconectando" : unstableConnection ? "Rede instável" : "Conectado"}
-              className={cn(
-                "size-1.5 shrink-0 rounded-full",
-                reconnecting ? "animate-pulse bg-warn-dot" : unstableConnection ? "bg-warn-dot" : "bg-ok",
-              )}
-            />
-          </span>
-          {isScreenSharing ? (
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-live-wash px-2 py-0.5 text-[0.6875rem] font-semibold tracking-[0.04em] text-live shadow-[inset_0_0_0_1px_var(--color-live-line)]">
-              <span aria-hidden data-on="true" className="live-dot !size-1.5" />
-              NO AR
-            </span>
-          ) : null}
+          <span className="text-[0.9375rem] font-bold tracking-[-0.01em] text-ink">MyScreen</span>
+          <span
+            role="img"
+            aria-label={reconnecting ? "Reconectando" : unstableConnection ? "Rede instável" : "Conectado"}
+            title={reconnecting ? "Reconectando" : unstableConnection ? "Rede instável" : "Conectado"}
+            className={cn(
+              "size-2 shrink-0 rounded-full",
+              reconnecting ? "animate-pulse bg-warn-dot" : unstableConnection ? "bg-warn-dot" : "bg-ok",
+            )}
+          />
           <RoomStatus
             reconnecting={
               reconnecting
@@ -1407,158 +1448,209 @@ function ConferenceStage({
               onAdmin={remoteViewer.state.adminStatus === "enabled" ? remoteViewer.stopAdmin : remoteViewer.requestAdmin}
             />
           ) : null}
-          <CopyLinkButton url={platform.inviteUrl(roomId)} />
-          <span aria-hidden className="mx-1 h-4 w-px bg-rule-2" />
-          <BarToggle
-            label="Pessoas"
-            open={panel === "people"}
-            onClick={() => setPanel((p) => (p === "people" ? null : "people"))}
-            badge={participantCount}
-          >
-            <Users size={17} strokeWidth={1.75} aria-hidden />
-          </BarToggle>
-          <BarToggle
-            label="Chat"
-            open={panel === "chat"}
-            onClick={() => setPanel((p) => (p === "chat" ? null : "chat"))}
-            badge={chatUnread > 0 ? chatUnread : undefined}
-            badgeTone="signal"
-          >
-            <MessageSquare size={17} strokeWidth={1.75} aria-hidden />
-          </BarToggle>
-          <BarToggle
-            label="Estatísticas"
-            open={panel === "stats"}
-            onClick={() => setPanel((p) => (p === "stats" ? null : "stats"))}
-          >
-            <Activity size={17} strokeWidth={1.75} aria-hidden />
-          </BarToggle>
-          <span aria-hidden className="mx-1 h-4 w-px bg-rule-2" />
-          <ThemeToggle />
         </div>
       </header>
 
-      {/* --- Palco + painel --------------------------------------------- */}
-      <div className="relative flex min-h-0 flex-1">
-        <main className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 p-4">
-          {focusTiles.length > 1 ? (
-            <SplitStage tiles={focusTiles} tileProps={tileProps} onExit={() => setPinned([])} />
-          ) : focus ? (
-            <div className="flex min-h-0 flex-1 flex-col gap-3 lg:flex-row">
-              <div className="flex min-h-0 min-w-0 flex-1">
-                <Tile trackRef={focus} variant="stage" {...tileProps} />
-              </div>
-              {strip.length > 0 ? (
-                <div className="flex h-[9rem] shrink-0 gap-3 overflow-x-auto lg:h-auto lg:w-[15rem] lg:flex-col lg:overflow-x-visible lg:overflow-y-auto xl:w-[17rem]">
-                  {strip.map((t) => (
-                    <div key={tileKey(t)} className="aspect-video h-full shrink-0 lg:h-auto lg:w-full">
-                      <Tile trackRef={t} variant="strip" {...tileProps} />
-                    </div>
-                  ))}
-                </div>
-              ) : null}
+      {/* --- A chamada: destaque ou grade, sempre sobre preto ---------- */}
+      <section
+        ref={callRef}
+        aria-label="Chamada"
+        onPointerMove={wake}
+        onPointerDown={wake}
+        onPointerLeave={() => {
+          clearTimeout(idleTimer.current);
+          overDock.current = false;
+          setAwake(false);
+        }}
+        className={cn("relative z-10 shrink-0 bg-monitor", !awake && showFocus && "cursor-none")}
+        style={{ height: callFullscreen ? "100%" : callH }}
+      >
+        <div className="absolute inset-y-0 left-0 flex" style={{ right: statsOpen ? STATS_W : 0 }}>
+          {showFocus && focusTiles.length > 1 ? (
+            <div className="flex min-h-0 min-w-0 flex-1 p-2">
+              <SplitStage tiles={focusTiles} tileProps={tileProps} onExit={() => setPinned([])} />
             </div>
-          ) : gridTiles.length > 0 ? (
-            <CameraGrid tiles={gridTiles} tileProps={tileProps} />
+          ) : showFocus && focus ? (
+            <Tile trackRef={focus} variant="stage" onActivate={() => setView("grid")} {...tileProps} />
+          ) : allTiles.length > 0 ? (
+            <div className="flex min-h-0 min-w-0 flex-1 px-4 pt-3 pb-20">
+              <CameraGrid
+                tiles={allTiles}
+                tileProps={tileProps}
+                onPick={(key) => {
+                  setPinned([key]);
+                  setView("focus");
+                }}
+              />
+            </div>
           ) : (
             <EmptyStage onShare={() => setIsShareDialogOpen(true)} />
           )}
-        </main>
+        </div>
 
-        {panel ? (
-          <div className="flex min-h-0 w-[22rem] shrink-0 flex-col border-l border-rule bg-sheet">
-            {panel === "chat" ? (
-              <ChatSidebar
-                isOpen
-                onClose={() => setPanel(null)}
-                chatMessages={roomChat.entries}
-                send={roomChat.send}
-                onDelete={roomChat.remove}
-                loadFile={roomChat.loadFile}
-                isSending={chat.isSending}
-                draft={chatDraft}
-                onDraftChange={setChatDraft}
-                onArchive={roomChat.archive}
-                listArchives={roomChat.listArchives}
-                openArchive={roomChat.openArchive}
-                archiveVersion={roomChat.archiveVersion}
+        {statsOpen ? (
+          <aside
+            aria-label="Estatísticas do fluxo"
+            className="absolute inset-y-0 right-0 z-20 flex flex-col bg-sheet text-ink"
+            style={{ width: STATS_W }}
+          >
+            <div className="min-h-0 flex-1 overflow-y-auto p-4">
+              <StatsPicker
+                options={statsOptions}
+                selected={statsTrack ? tileKey(statsTrack) : null}
+                onSelect={setStatsKey}
               />
-            ) : panel === "people" ? (
-              <ParticipantsList isOpen onClose={() => setPanel(null)} />
-            ) : (
-              <div className="min-h-0 flex-1 overflow-y-auto p-4">
-                <StatsPicker
-                  options={statsOptions}
-                  selected={statsTrack ? tileKey(statsTrack) : null}
-                  onSelect={setStatsKey}
-                />
-                <TrackStatsDropdown
-                  key={statsTrack ? tileKey(statsTrack) : "none"}
-                  trackRef={statsTrack}
-                  open
-                  onClose={() => setPanel(null)}
-                />
-              </div>
-            )}
-          </div>
+              <TrackStatsDropdown
+                key={statsTrack ? tileKey(statsTrack) : "none"}
+                trackRef={statsTrack}
+                open
+                onClose={() => setStatsOpen(false)}
+              />
+            </div>
+          </aside>
         ) : null}
+
+        {/* Controles: flutuam sobre o vídeo e somem com o mouse parado. */}
+        <div
+          role="toolbar"
+          aria-label="Controles da chamada"
+          onPointerEnter={() => {
+            overDock.current = true;
+            clearTimeout(idleTimer.current);
+            setAwake(true);
+          }}
+          onPointerLeave={() => {
+            overDock.current = false;
+            sleepSoon();
+          }}
+          onFocus={() => {
+            clearTimeout(idleTimer.current);
+            setAwake(true);
+          }}
+          className={cn(
+            "absolute bottom-4 z-30 flex justify-center px-3 transition-[opacity,transform] duration-200 ease-out",
+            awake ? "opacity-100" : "pointer-events-none translate-y-2 opacity-0",
+          )}
+          style={{ left: 0, right: statsOpen ? STATS_W : 0 }}
+        >
+          <MediaControls
+            isMicOn={isMicOn}
+            isCamOn={isCamOn}
+            isScreenSharing={isScreenSharing}
+            isFullscreen={callFullscreen}
+            canFullscreen={canFullscreen}
+            onToggleMic={guard(toggleMic)}
+            onToggleCam={guard(toggleCam)}
+            onToggleScreenShare={() => (isScreenSharing ? void stopScreenShare() : setIsShareDialogOpen(true))}
+            recordingCount={recording.recordings.length}
+            onRecord={() => setIsRecordOpen(true)}
+            onToggleFullscreen={() => toggleFullscreen(callRef.current)}
+            onOpenSettings={() => setIsSettingsOpen(true)}
+            onStats={() => {
+              setStatsKey(null);
+              setStatsOpen(true);
+            }}
+            onLeave={handleLeave}
+            shareExtra={
+              <>
+                {focusTiles
+                  .filter((t) => t.source === Track.Source.ScreenShare && !t.participant.isLocal && !isLeftShare(t))
+                  .map((t) => (
+                    <ScreenSwitcher key={tileKey(t)} participant={t.participant} onRequest={requestScreen} />
+                  ))}
+                {isScreenSharing ? (
+                  <ShareScreensControl
+                    screens={screens}
+                    currentKey={sharedSource?.kind === "screen" ? screenKey(sharedSource) : null}
+                    locked={lockedScreens}
+                    busy={switching}
+                    onOpen={() => void refreshScreens()}
+                    onSwitch={(key) => void switchToScreen(key)}
+                    onToggleLock={toggleScreenLock}
+                    onOpenDialog={() => setIsShareDialogOpen(true)}
+                  />
+                ) : null}
+              </>
+            }
+            extra={
+              <>
+                {systemAudioActive ? (
+                  <SystemAudioControl
+                    prefs={audioPrefs}
+                    paused={audioPaused}
+                    onChange={updateAudioPrefs}
+                    onPausedChange={(p) => {
+                      setAudioPaused(p);
+                      window.myscreen.audio.update({ paused: p });
+                    }}
+                  />
+                ) : null}
+                {soundboardEnabled ? <SoundboardControl board={soundboard} /> : null}
+              </>
+            }
+          />
+        </div>
+      </section>
+
+      {/* --- Divisória: arrasta para dar mais espaço à tela ou ao chat -- */}
+      <div
+        role="separator"
+        aria-orientation="horizontal"
+        aria-label="Arraste para mudar o tamanho da chamada e do chat"
+        aria-valuemin={CALL_MIN_H}
+        aria-valuemax={Math.max(CALL_MIN_H, window.innerHeight - 48 - CHAT_MIN_H)}
+        aria-valuenow={callH}
+        tabIndex={0}
+        onPointerDown={(event) => {
+          event.currentTarget.setPointerCapture(event.pointerId);
+          dragRef.current = { y: event.clientY, h: callH };
+        }}
+        onPointerMove={(event) => {
+          if (!dragRef.current) return;
+          setCallH(clampCallH(dragRef.current.h + event.clientY - dragRef.current.y));
+        }}
+        onPointerUp={() => {
+          dragRef.current = null;
+        }}
+        onPointerCancel={() => {
+          dragRef.current = null;
+        }}
+        onKeyDown={(event) => {
+          if (event.key === "ArrowUp") {
+            event.preventDefault();
+            setCallH((h) => clampCallH(h - 32));
+          } else if (event.key === "ArrowDown") {
+            event.preventDefault();
+            setCallH((h) => clampCallH(h + 32));
+          }
+        }}
+        className="group/grip flex h-2 shrink-0 cursor-row-resize touch-none items-center justify-center bg-band-2 focus-visible:outline-none"
+      >
+        <span
+          aria-hidden
+          className="h-1 w-12 rounded-full bg-rule-2 transition-colors group-hover/grip:bg-signal group-focus-visible/grip:bg-signal"
+        />
       </div>
 
-      {/* --- Doca ------------------------------------------------------- */}
-      <footer className="relative shrink-0 border-t border-rule bg-sheet px-3 pt-3 pb-3">
-        <MediaControls
-          isMicOn={isMicOn}
-          isCamOn={isCamOn}
-          isScreenSharing={isScreenSharing}
-          isFullscreen={fullscreenEl === shellRef.current && fullscreenEl !== null}
-          canFullscreen={canFullscreen}
-          onToggleMic={guard(toggleMic)}
-          onToggleCam={guard(toggleCam)}
-          onToggleScreenShare={() => (isScreenSharing ? void stopScreenShare() : setIsShareDialogOpen(true))}
-          recordingCount={recording.recordings.length}
-          onRecord={() => setIsRecordOpen(true)}
-          onToggleFullscreen={() => toggleFullscreen(shellRef.current)}
+      {/* --- Chat embaixo da chamada ------------------------------------ */}
+      <div className="flex min-h-0 flex-1 flex-col">
+        <ChatSidebar
+          isOpen
+          inviteUrl={platform.inviteUrl(roomId)}
           onOpenSettings={() => setIsSettingsOpen(true)}
-          onLeave={handleLeave}
-          shareExtra={
-            <>
-            {focusTiles
-              .filter((t) => t.source === Track.Source.ScreenShare && !t.participant.isLocal && !isLeftShare(t))
-              .map((t) => (
-                <ScreenSwitcher key={tileKey(t)} participant={t.participant} onRequest={requestScreen} />
-              ))}
-            {isScreenSharing ? (
-              <ShareScreensControl
-                screens={screens}
-                currentKey={sharedSource?.kind === "screen" ? screenKey(sharedSource) : null}
-                locked={lockedScreens}
-                busy={switching}
-                onOpen={() => void refreshScreens()}
-                onSwitch={(key) => void switchToScreen(key)}
-                onToggleLock={toggleScreenLock}
-                onOpenDialog={() => setIsShareDialogOpen(true)}
-              />
-            ) : null}
-            </>
-          }
-          extra={
-            <>
-              {soundboardEnabled ? <SoundboardControl board={soundboard} /> : null}
-              {systemAudioActive ? (
-                <SystemAudioControl
-                  prefs={audioPrefs}
-                  paused={audioPaused}
-                  onChange={updateAudioPrefs}
-                  onPausedChange={(p) => {
-                    setAudioPaused(p);
-                    window.myscreen.audio.update({ paused: p });
-                  }}
-                />
-              ) : null}
-            </>
-          }
+          chatMessages={roomChat.entries}
+          send={roomChat.send}
+          onDelete={roomChat.remove}
+          loadFile={roomChat.loadFile}
+          isSending={chat.isSending}
+          draft={chatDraft}
+          onDraftChange={setChatDraft}
+          onArchive={roomChat.archive}
+          listArchives={roomChat.listArchives}
+          openArchive={roomChat.openArchive}
+          archiveVersion={roomChat.archiveVersion}
         />
-      </footer>
+      </div>
 
       <SettingsModal
         open={isSettingsOpen}
@@ -1623,6 +1715,33 @@ function ConferenceStage({
       />
     </div>
   );
+}
+
+/** Menor altura da chamada e do chat, em px. */
+const CALL_MIN_H = 240;
+const CHAT_MIN_H = 160;
+/** Largura do painel de estatísticas dentro da chamada. */
+const STATS_W = 340;
+/** Parado este tempo sobre a chamada, os controles somem. */
+const CONTROLS_IDLE_MS = 2200;
+const CALL_HEIGHT_KEY = "myscreen:call-height";
+
+function readCallHeight(): number {
+  try {
+    const saved = Number(localStorage.getItem(CALL_HEIGHT_KEY));
+    if (Number.isFinite(saved) && saved >= CALL_MIN_H) return Math.min(saved, window.innerHeight - 48 - CHAT_MIN_H);
+  } catch {
+    // Sem armazenamento: o padrão.
+  }
+  return Math.max(CALL_MIN_H, Math.round((window.innerHeight - 48) * 0.66));
+}
+
+function writeCallHeight(h: number): void {
+  try {
+    localStorage.setItem(CALL_HEIGHT_KEY, String(h));
+  } catch {
+    // Vale só nesta sessão.
+  }
 }
 
 /** Com a tela no ar, de quanto em quanto tempo a lista de monitores é conferida. */
@@ -1759,7 +1878,7 @@ function ScreenSwitcher({
         aria-expanded={open}
         aria-label={`Escolher a tela de ${name}`}
         title={`Telas de ${name}${live ? ` · no ar: ${live.name}` : ""}`}
-        className="flex h-11 max-w-[14rem] items-center gap-2 rounded-full border border-rule-2 bg-sheet px-3.5 text-[0.8125rem] font-medium text-ink transition-colors hover:border-rule-3 hover:bg-band"
+        className="flex h-10 max-w-[14rem] items-center gap-1.5 rounded-lg px-2.5 text-[0.8125rem] font-semibold text-[#dbdee1] transition-colors hover:bg-[#2e3035] hover:text-white"
       >
         {pending ? (
           <LoaderCircle size={18} strokeWidth={1.75} aria-hidden className="shrink-0 animate-spin" />
@@ -1767,14 +1886,14 @@ function ScreenSwitcher({
           <Monitor size={18} strokeWidth={1.75} aria-hidden className="shrink-0" />
         )}
         <span className="hidden truncate sm:inline">Telas de {name}</span>
-        <span className="font-mono text-[0.6875rem] text-ink-3">{info.screens.length}</span>
+        <span className="font-mono text-[0.6875rem] text-[#949ba4]">{info.screens.length}</span>
       </button>
 
       {open ? (
         <div
           role="dialog"
           aria-label={`Telas de ${name}`}
-          className="absolute bottom-full left-1/2 z-30 mb-3 w-[22rem] -translate-x-1/2 border border-rule-2 bg-sheet shadow-overlay [border-radius:var(--radius-sheet)]"
+          className="absolute bottom-full left-1/2 z-30 mb-4 w-[22rem] -translate-x-1/2 bg-sheet shadow-overlay [border-radius:var(--radius-cell)]"
         >
           <div className="border-b border-rule px-4 py-3">
             <p className="text-[0.875rem] font-semibold text-ink">Telas de {name}</p>
@@ -1801,7 +1920,7 @@ function ScreenSwitcher({
                     className={cn(
                       "flex h-9 w-full min-w-0 items-center gap-2 px-2 text-left text-[0.8125rem] transition-colors [border-radius:var(--radius-cell)]",
                       isLive
-                        ? "bg-signal-wash text-signal"
+                        ? "bg-signal-wash text-ink"
                         : screen.locked
                           ? "cursor-not-allowed text-ink-3 opacity-60"
                           : "text-ink hover:bg-band disabled:opacity-60",
@@ -1844,7 +1963,6 @@ function mediaFailure(error: unknown, what: "microfone" | "câmera"): string {
   return `Não foi possível usar ${what === "câmera" ? "a câmera" : "o microfone"} selecionado.`;
 }
 
-type Panel = "chat" | "people" | "stats";
 
 type Popout = { win: Window; video: HTMLVideoElement; track: MediaStreamTrack; tileKey: string };
 
@@ -1991,7 +2109,7 @@ function StatsPicker({
             className={cn(
               "flex h-8 max-w-full min-w-0 items-center gap-1.5 border px-2.5 text-[0.75rem] font-medium transition-colors [border-radius:var(--radius-cell)]",
               active
-                ? "border-signal-line bg-signal-wash text-signal"
+                ? "border-signal-line bg-signal-wash text-ink"
                 : "border-rule text-ink-2 hover:border-rule-3 hover:bg-band hover:text-ink",
             )}
           >
@@ -2008,6 +2126,10 @@ function StatsPicker({
 }
 
 type TileShared = {
+  /** O mouse está mexendo sobre a chamada: o nome no destaque aparece. */
+  awake: boolean;
+  /** Abre o painel de estatísticas medindo este quadro. */
+  onStats: (key: string) => void;
   pinnedKeys: string[];
   canSideBySide: boolean;
   onSideBySide: (key: string) => void;
@@ -2029,7 +2151,7 @@ type TileShared = {
    possível. Um, dois ou nove participantes: o palco é sempre preenchido, e
    redimensionar a janela recalcula na hora.
    ------------------------------------------------------------------------ */
-const GRID_GAP = 12;
+const GRID_GAP = 8;
 const ASPECT = 16 / 9;
 
 /* ---------------------------------------------------------------------------
@@ -2111,9 +2233,12 @@ function SplitStage({
 function CameraGrid({
   tiles,
   tileProps,
+  onPick,
 }: {
   tiles: TrackReferenceOrPlaceholder[];
   tileProps: TileShared;
+  /** Clique num quadro: ele vai para o destaque. */
+  onPick: (key: string) => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const [box, setBox] = useState({ w: 0, h: 0 });
@@ -2152,7 +2277,7 @@ function CameraGrid({
               className="transition-[width,height] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)]"
               style={{ width: Math.floor(best.w), height: Math.floor(best.h) }}
             >
-              <Tile trackRef={t} variant="grid" {...tileProps} />
+              <Tile trackRef={t} variant="grid" onActivate={() => onPick(tileKey(t))} {...tileProps} />
             </div>
           ))
         : null}
@@ -2170,6 +2295,9 @@ function CameraGrid({
 function Tile({
   trackRef,
   variant,
+  onActivate,
+  awake,
+  onStats,
   pinnedKeys,
   canSideBySide,
   onSideBySide,
@@ -2184,7 +2312,10 @@ function Tile({
   leftShares,
 }: {
   trackRef: TrackReferenceOrPlaceholder;
-  variant: "stage" | "grid" | "strip";
+  /** "stage": o destaque, ocupando a chamada; "grid": um quadro da grade. */
+  variant: "stage" | "grid";
+  /** Clique simples no quadro (destaque → grade; grade → destaque). */
+  onActivate?: () => void;
 } & TileShared) {
   const ref = useRef<HTMLDivElement>(null);
   const participant = trackRef.participant;
@@ -2207,7 +2338,7 @@ function Tile({
 
   const name = participant.name || participant.identity || (participant.isLocal ? "Você" : "Participante");
   const label = trackLabel(trackRef);
-  const small = variant === "strip";
+  const isStage = variant === "stage";
 
   // Controle remoto: só a tela de quem anuncia `rc.v` compatível (app de
   // Windows, tela inteira, recurso ligado) oferece "Pedir controle".
@@ -2249,7 +2380,7 @@ function Tile({
       el.removeEventListener("keydown", wake);
     };
   }, [isFullscreen]);
-  const chromeHidden = isFullscreen && !chromeAwake;
+  const chromeHidden = isFullscreen ? !chromeAwake : isStage && !awake;
 
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
 
@@ -2257,7 +2388,12 @@ function Tile({
     <div
       ref={ref}
       data-rc-controlled={controlling ? "" : undefined}
-      // Controlando, o duplo clique e o botão direito são do PC remoto.
+      // Controlando, o clique, o duplo clique e o botão direito são do PC remoto.
+      onClick={(event) => {
+        if (controlling || isFullscreen || menu || !onActivate) return;
+        if ((event.target as HTMLElement).closest("button, a, input, [role=menu]")) return;
+        onActivate();
+      }}
       onDoubleClick={() => {
         if (!controlling) onToggleFullscreen(ref.current);
       }}
@@ -2266,19 +2402,19 @@ function Tile({
         if (!controlling) setMenu({ x: event.clientX, y: event.clientY });
       }}
       className={cn(
-        "group relative flex h-full w-full items-center justify-center overflow-hidden bg-monitor [border-radius:var(--radius-sheet)]",
+        "group relative flex h-full w-full items-center justify-center overflow-hidden",
+        isStage ? "bg-monitor" : "bg-[#1e1f22] [border-radius:var(--radius-cell)]",
         "outline outline-2 -outline-offset-2 transition-[outline-color] duration-200",
-        controlling ? "outline-live" : speaking && !isScreen ? "outline-ok" : "outline-transparent",
+        controlling ? "outline-live" : speaking && !isScreen && !isStage ? "outline-ok" : "outline-transparent",
+        onActivate && !controlling && "cursor-pointer",
         isFullscreen && "[border-radius:0]",
         chromeHidden && "cursor-none",
       )}
     >
       {isLeft ? (
         <div className="flex flex-col items-center gap-2 px-3 text-center text-white">
-          <EyeOff size={small ? 18 : 26} strokeWidth={1.5} aria-hidden className="text-white/70" />
-          {small ? null : (
-            <p className="text-[0.8125rem] text-white/80">Você saiu desta transmissão. A tela e o som não chegam até você.</p>
-          )}
+          <EyeOff size={26} strokeWidth={1.5} aria-hidden className="text-white/70" />
+          <p className="text-[0.8125rem] text-white/80">Você saiu desta transmissão. A tela e o som não chegam até você.</p>
           <button
             type="button"
             onClick={(event) => {
@@ -2308,7 +2444,7 @@ function Tile({
           aria-hidden
           className={cn(
             "flex items-center justify-center rounded-full bg-white/10 font-semibold text-white/85",
-            small ? "size-10 text-[0.875rem]" : "size-16 text-[1.375rem] sm:size-20 sm:text-[1.75rem]",
+            isStage ? "size-24 text-[2rem]" : "size-16 text-[1.375rem]",
           )}
         >
           {initials(name)}
@@ -2324,11 +2460,15 @@ function Tile({
               onClick={remote.adminClick}
               frame={rs.adminImage}
             />
-          ) : !secureDesktop && hasVideo ? <ControlOverlay
-            send={remote.send}
-            sendClip={remote.sendClip}
-            label={`Tela de ${name}, controlada por você`}
-          /> : null}
+          ) : !secureDesktop && hasVideo ? (
+            <ControlOverlay
+              send={remote.send}
+              sendClip={remote.sendClip}
+              label={`Tela de ${name}, controlada por você`}
+              peerName={name}
+              onPeerPointer={remote.onPeerPointer}
+            />
+          ) : null}
           <ControlToolbar
             state={rs}
             clip={remote.clipNotice}
@@ -2344,91 +2484,69 @@ function Tile({
         </>
       ) : null}
 
-      {/* Identificação: oculta enquanto controla para não tapar o canto inferior esquerdo. */}
+      {/* Identificação: no destaque, um monitorzinho (ou a câmera) e o nome de
+          quem é, só com o mouse mexendo; na grade, sempre. Oculta enquanto
+          controla para não tapar o canto da tela remota. */}
       {!controlling ? (
         <div
           className={cn(
-            "pointer-events-none absolute bottom-2 left-2 flex max-w-[calc(100%-1rem)] items-center gap-1.5 rounded-md bg-black/55 px-2 py-1 text-[0.75rem] font-medium text-white backdrop-blur-sm transition-opacity duration-300",
-            chromeHidden && "opacity-0",
+            "pointer-events-none absolute flex max-w-[calc(100%-4.5rem)] items-center gap-1.5 bg-black/70 font-semibold text-white transition-[opacity,transform] duration-200",
+            isStage
+              ? "bottom-4 left-4 rounded-lg py-1.5 pr-3 pl-2.5 text-[0.9375rem]"
+              : "bottom-2 left-2 rounded-md px-2 py-0.5 text-[0.8125rem]",
+            chromeHidden && "translate-y-1 opacity-0",
           )}
         >
           {isScreen ? (
-            <MonitorUp size={12} strokeWidth={2} aria-hidden className="shrink-0" />
-          ) : micMuted ? (
-            <MicOff size={12} strokeWidth={2} aria-hidden className="shrink-0 text-[#ff9b8a]" />
+            <Monitor size={isStage ? 17 : 13} strokeWidth={2} aria-hidden className="shrink-0" />
+          ) : isStage ? (
+            <Video size={17} strokeWidth={2} aria-hidden className="shrink-0" />
           ) : null}
-          <span className="truncate">{label}</span>
-          {!isScreen && micMuted ? <span className="sr-only">, microfone mudo</span> : null}
+          <span className="truncate">{isStage ? name : isScreen ? label : name}</span>
+          {!isScreen && micMuted ? (
+            <>
+              <MicOff size={isStage ? 15 : 13} strokeWidth={2} aria-hidden className="shrink-0 text-[#f23f43]" />
+              <span className="sr-only">, microfone mudo</span>
+            </>
+          ) : null}
         </div>
       ) : null}
 
-      {/* Ações do quadro: aparecem no hover e no foco; no toque, sempre. Em
-          tela cheia, só enquanto o mouse se mexe. */}
-      <div
-        hidden={controlling}
-        className={cn(
-          "absolute top-2 right-2 flex gap-1 transition-opacity duration-150",
-          isFullscreen
-            ? chromeHidden
-              ? "pointer-events-none opacity-0 duration-300"
-              : "opacity-100"
-            : "opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100",
-        )}
-      >
-        {!participant.isLocal && !isLeft ? (
-          <ParticipantVolume participant={participant as RemoteParticipant} kind={isScreen ? "screen" : "voice"} />
-        ) : null}
-        {canLeave && !isLeft ? (
-          <TileAction
-            label={`Sair da transmissão de ${name} (deixar de ver e ouvir)`}
-            onClick={() => {
-              if (isFullscreen) onToggleFullscreen(ref.current);
-              leftShares.leave(participant.identity);
+      {requesting ? (
+        <div role="status" className="absolute top-3 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-lg bg-black/75 py-1 pr-1 pl-3 text-[0.8125rem] font-medium text-white">
+          <LoaderCircle size={14} strokeWidth={2} aria-hidden className="animate-spin" />
+          Pedindo controle a {name}…
+          <button
+            type="button"
+            onClick={(event) => {
+              event.stopPropagation();
+              remote.cancel();
             }}
+            onDoubleClick={(event) => event.stopPropagation()}
+            className="rounded-md px-2 py-1 text-[0.75rem] font-semibold text-white/80 transition-colors hover:bg-white/15 hover:text-white"
           >
-            <EyeOff size={14} strokeWidth={1.75} aria-hidden />
-          </TileAction>
-        ) : null}
-        {canDirect ? (
-          <TileAction label={`Acesso direto (admin) à tela de ${name}`} onClick={() => onDirectControl(participant)}>
-            <KeyRound size={14} strokeWidth={1.75} aria-hidden />
-          </TileAction>
-        ) : null}
-        {canRequest ? (
-          <TileAction label={`Pedir para controlar a tela de ${name}`} onClick={() => remote.request(participant)}>
-            <MousePointer2 size={14} strokeWidth={1.75} aria-hidden />
-          </TileAction>
-        ) : null}
-        {requesting ? (
-          <TileAction label="Cancelar o pedido de controle" onClick={remote.cancel}>
-            <X size={14} strokeWidth={1.75} aria-hidden />
-          </TileAction>
-        ) : null}
-        {variant === "strip" && canSideBySide ? (
-          <TileAction
-            label={`Pôr ${label} lado a lado no destaque`}
-            onClick={() => onSideBySide(key)}
-          >
-            <Columns2 size={14} strokeWidth={1.75} aria-hidden />
-          </TileAction>
-        ) : null}
-        <TileAction
-          label={isPinned ? `Soltar ${label}` : `Fixar ${label} em destaque`}
-          onClick={() => onTogglePin(key)}
+            Cancelar
+          </button>
+        </div>
+      ) : null}
+
+      {/* Na grade, o "···" abre o mesmo menu do botão direito. */}
+      {!isStage && !controlling ? (
+        <button
+          type="button"
+          aria-label={`Mais opções de ${label}`}
+          title="Mais opções"
+          onClick={(event) => {
+            event.stopPropagation();
+            const r = event.currentTarget.getBoundingClientRect();
+            setMenu({ x: r.left, y: r.bottom + 4 });
+          }}
+          onDoubleClick={(event) => event.stopPropagation()}
+          className="absolute right-2 bottom-2 flex h-6 w-8 items-center justify-center rounded-md bg-black/70 text-white transition-colors hover:bg-black/90"
         >
-          {isPinned ? (
-            <PinOff size={14} strokeWidth={1.75} aria-hidden />
-          ) : (
-            <Pin size={14} strokeWidth={1.75} aria-hidden />
-          )}
-        </TileAction>
-        <TileAction
-          label={isFullscreen ? "Sair da tela cheia" : `Tela cheia: ${label}`}
-          onClick={() => onToggleFullscreen(ref.current)}
-        >
-          <Maximize2 size={14} strokeWidth={1.75} aria-hidden />
-        </TileAction>
-      </div>
+          <MoreHorizontal size={16} strokeWidth={2} aria-hidden />
+        </button>
+      ) : null}
 
       {menu ? (
         <TileMenu
@@ -2478,7 +2596,7 @@ function Tile({
               disabled: !hasVideo,
               onSelect: () => onPopout(trackRef, label, true),
             },
-            variant === "strip" && canSideBySide
+            !isStage && canSideBySide && !isPinned
               ? {
                   label: "Pôr lado a lado no destaque",
                   icon: <Columns2 size={14} strokeWidth={1.75} aria-hidden />,
@@ -2499,7 +2617,30 @@ function Tile({
               icon: <Maximize2 size={14} strokeWidth={1.75} aria-hidden />,
               onSelect: () => onToggleFullscreen(ref.current),
             },
+            hasVideo
+              ? {
+                  label: "Estatísticas do fluxo",
+                  icon: <Activity size={14} strokeWidth={1.75} aria-hidden />,
+                  onSelect: () => onStats(key),
+                }
+              : null,
+            requesting
+              ? {
+                  label: "Cancelar o pedido de controle",
+                  icon: <X size={14} strokeWidth={1.75} aria-hidden />,
+                  onSelect: remote.cancel,
+                }
+              : null,
           ]}
+          extra={
+            !participant.isLocal && !isLeft ? (
+              <ParticipantVolume
+                participant={participant as RemoteParticipant}
+                kind={isScreen ? "screen" : "voice"}
+                tone="sheet"
+              />
+            ) : null
+          }
         />
       ) : null}
     </div>
@@ -2523,11 +2664,14 @@ function TileMenu({
   x,
   y,
   items,
+  extra,
   onClose,
 }: {
   x: number;
   y: number;
   items: (TileMenuItem | null)[];
+  /** Controle que não é ação (o volume), embaixo das ações. */
+  extra?: React.ReactNode;
   onClose: () => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -2570,7 +2714,8 @@ function TileMenu({
       role="menu"
       onContextMenu={(event) => event.preventDefault()}
       onDoubleClick={(event) => event.stopPropagation()}
-      className="fixed z-[70] min-w-[13rem] border border-rule-2 bg-sheet py-1 text-ink shadow-overlay [border-radius:var(--radius-sheet)]"
+      onClick={(event) => event.stopPropagation()}
+      className="fixed z-[70] min-w-[15rem] bg-band-2 p-1.5 text-ink shadow-overlay [border-radius:var(--radius-cell)]"
       style={pos}
     >
       {items
@@ -2586,39 +2731,19 @@ function TileMenu({
               onClose();
               item.onSelect();
             }}
-            className="flex w-full items-center gap-2.5 px-3 py-2 text-left text-[0.8125rem] transition-colors hover:bg-band focus:bg-band focus:outline-none disabled:pointer-events-none disabled:opacity-40"
+            className="group/mi flex h-8 w-full items-center gap-2.5 px-2 text-left text-[0.8125rem] font-medium transition-colors hover:bg-signal hover:text-on-signal focus-visible:bg-signal focus-visible:text-on-signal focus:outline-none disabled:pointer-events-none disabled:opacity-40 [border-radius:4px]"
           >
-            <span className="shrink-0 text-ink-2">{item.icon}</span>
+            <span className="shrink-0 text-ink-2 group-hover/mi:text-on-signal group-focus-visible/mi:text-on-signal">{item.icon}</span>
             {item.label}
           </button>
         ))}
+      {extra ? (
+        <div className="mt-1 border-t border-rule px-1 pt-2 pb-1">
+          <p className="mb-1 px-1 text-[0.6875rem] font-semibold text-ink-3">Volume (só para você)</p>
+          {extra}
+        </div>
+      ) : null}
     </div>
-  );
-}
-
-function TileAction({
-  children,
-  label,
-  onClick,
-}: {
-  children: React.ReactNode;
-  label: string;
-  onClick: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      aria-label={label}
-      title={label}
-      onClick={(event) => {
-        event.stopPropagation();
-        onClick();
-      }}
-      onDoubleClick={(event) => event.stopPropagation()}
-      className="flex size-8 items-center justify-center rounded-md bg-black/55 text-white backdrop-blur-sm transition-colors hover:bg-black/75"
-    >
-      {children}
-    </button>
   );
 }
 
@@ -2655,55 +2780,6 @@ function EmptyStage({ onShare }: { onShare: () => void }) {
   );
 }
 
-function BarToggle({
-  children,
-  label,
-  open,
-  onClick,
-  badge,
-  badgeTone = "plain",
-}: {
-  children: React.ReactNode;
-  label: string;
-  open: boolean;
-  onClick: () => void;
-  badge?: number;
-  badgeTone?: "plain" | "signal";
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      aria-pressed={open}
-      aria-label={badge !== undefined ? `${label} (${badge})` : label}
-      title={label}
-      className={cn(
-        "flex h-9 items-center gap-1.5 border px-2.5 text-[0.8125rem] transition-colors [border-radius:var(--radius-cell)]",
-        open
-          ? "border-signal-line bg-signal-wash text-signal"
-          : "border-transparent text-ink-2 hover:border-rule hover:bg-band hover:text-ink",
-      )}
-    >
-      {children}
-      {badge !== undefined ? (
-        <span
-          className={cn(
-            "font-mono text-[0.75rem] [font-variant-numeric:tabular-nums]",
-            badgeTone === "signal" &&
-              "min-w-4 rounded-full bg-signal px-1 text-center text-[0.6875rem] font-semibold text-on-signal",
-          )}
-        >
-          {badge}
-        </span>
-      ) : null}
-    </button>
-  );
-}
-
-/**
- * Na barra da sala de quem está sendo controlado: quem controla, pausar e
- * parar. A barra vermelha no topo do monitor faz o mesmo fora do app.
- */
 function ControlledPill({
   name,
   paused,
@@ -2787,60 +2863,6 @@ function RecordingPill({ count, since, onClick }: { count: number; since: number
       <span>{count > 1 ? `Gravando ${count}` : "Gravando"}</span>
       <span className="font-mono text-[0.75rem] [font-variant-numeric:tabular-nums]">{formatElapsed(now - since)}</span>
     </button>
-  );
-}
-
-type CopyState = "idle" | "copied" | "error";
-
-function CopyLinkButton({ url }: { url: string }) {
-  const [state, setState] = useState<CopyState>("idle");
-  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  useEffect(() => () => clearTimeout(timer.current), []);
-
-  async function copy() {
-    try {
-      if (!navigator.clipboard?.writeText) throw new Error("área de transferência indisponível");
-      await navigator.clipboard.writeText(url);
-      setState("copied");
-    } catch {
-      setState("error");
-    }
-    clearTimeout(timer.current);
-    timer.current = setTimeout(() => setState("idle"), 2500);
-  }
-
-  return (
-    <>
-      <button
-        type="button"
-        onClick={copy}
-        title="Copiar link de convite"
-        className={cn(
-          "flex h-9 items-center gap-1.5 border px-2.5 text-[0.8125rem] font-medium transition-colors [border-radius:var(--radius-cell)]",
-          state === "copied"
-            ? "border-signal-line bg-signal-wash text-signal"
-            : state === "error"
-              ? "border-alert-line bg-alert-wash text-alert"
-              : "border-rule-2 bg-sheet text-ink hover:border-rule-3 hover:bg-band",
-        )}
-      >
-        {state === "copied" ? (
-          <Check size={16} strokeWidth={2} aria-hidden />
-        ) : (
-          <Link2 size={16} strokeWidth={1.75} aria-hidden />
-        )}
-        <span className="hidden sm:inline">
-          {state === "copied" ? "Copiado" : state === "error" ? "Falhou" : "Convidar"}
-        </span>
-      </button>
-      <span role="status" aria-live="polite" className="sr-only">
-        {state === "copied"
-          ? "Link de convite copiado."
-          : state === "error"
-            ? `Não foi possível copiar. O link é ${url}`
-            : ""}
-      </span>
-    </>
   );
 }
 
@@ -2944,7 +2966,7 @@ function RoomStatus({
             <div
               role="dialog"
               aria-label="Avisos"
-              className="app-no-drag absolute top-full left-0 z-[70] mt-2 w-[24rem] max-w-[80vw] border border-rule-2 bg-sheet shadow-overlay [border-radius:var(--radius-sheet)]"
+              className="app-no-drag absolute top-full left-0 z-[70] mt-2 w-[24rem] max-w-[80vw] bg-sheet shadow-overlay [border-radius:var(--radius-cell)]"
             >
               {all.map((n) => (
                 <div key={n.key} className="flex items-start gap-2.5 border-b border-rule px-3 py-2.5 last:border-b-0">

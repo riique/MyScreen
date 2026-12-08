@@ -1,21 +1,45 @@
-import { ArrowRight, Clock, Download, Lock, Plus, Settings2, Users, X } from "lucide-react";
+import { AlertTriangle, Check, Download, LogIn, Settings, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { UpdateStatus } from "@shared/ipc";
 import { compareVersions, GENERAL_ROOM_ID, GENERAL_ROOM_TITLE, parseRoomInput } from "@shared/room";
 import { AppBar } from "@/components/AppBar";
 import { AppSettingsDialog } from "@/components/AppSettingsDialog";
-import { ThemeToggle } from "@/components/ThemeToggle";
-import { Button, IconButton, Sheet } from "@/components/sheet";
+import { DownloadFacts, ProgressBar } from "@/components/UpdateProgress";
+import { Button } from "@/components/sheet";
 import { forgetRoom, readRecent, rememberRoom, type RecentRoom } from "@/lib/storage";
+import { cn } from "@/lib/utils";
 import { usePlatform } from "@/platform";
 
-/** Campo grande: as duas tarefas da página merecem alvo de clique folgado. */
-const bigInput =
-  "h-11 w-full border border-rule-2 bg-sheet px-3.5 text-[0.9375rem] text-ink transition-[border-color,box-shadow] duration-150 placeholder:text-ink-3 hover:border-rule-3 focus:border-ink-3 focus:shadow-[0_0_0_4px_var(--color-signal-wash)] focus:outline-none [border-radius:var(--radius-cell)]";
+/** Campo: recuo escuro sem borda, como no Discord; o foco acende o anel violeta. */
+const field =
+  "h-11 w-full bg-band-2 px-3 text-[0.9375rem] text-ink placeholder:text-ink-3 transition-[box-shadow] duration-150 focus:outline-none focus:shadow-[0_0_0_2px_var(--color-signal)] [border-radius:var(--radius-cell)]";
+
+/** Cores dos avatares das recentes: tons fechados, texto branco por cima. */
+const TONES = ["#7a5a2e", "#2e5e6e", "#3b6e5b", "#6b4e73", "#7a3e46", "#4a5a7a"];
+
+function toneFor(id: string): string {
+  let h = 0;
+  for (const c of id) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  return TONES[h % TONES.length];
+}
+
+function initialsOf(title: string): string {
+  const parts = title.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return "?";
+  return ((parts[0][0] ?? "") + (parts.length > 1 ? (parts[1][0] ?? "") : "")).toUpperCase();
+}
+
+function whenLabel(at: number): string {
+  const days = Math.floor((Date.now() - at) / 86_400_000);
+  if (days <= 0) return "hoje";
+  if (days === 1) return "ontem";
+  if (days < 7) return `há ${days} dias`;
+  return new Date(at).toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" });
+}
 
 /**
- * A home do app só tem as duas tarefas (criar, entrar) e as salas recentes.
- * A vitrine do site (capacidades, hospedagem) não entra.
+ * A Início: a Sala Geral num clique, criar ou entrar com código, e as
+ * recentes. Nada de vitrine — quem abre o app quer entrar numa sala.
  */
 export function Home({ onEnterRoom }: { onEnterRoom: (id: string) => void }) {
   const platform = usePlatform();
@@ -60,12 +84,30 @@ export function Home({ onEnterRoom }: { onEnterRoom: (id: string) => void }) {
     }
   }
 
+  async function handleInstant() {
+    if (outdated || creating) return;
+    setCreating(true);
+    setCreateError(null);
+    try {
+      const room = await platform.api.createRoom({ title: "Reunião instantânea" });
+      rememberRoom(room.id, room.title);
+      onEnterRoom(room.id);
+    } catch (error) {
+      setCreateError(error instanceof Error ? error.message : "Não foi possível criar a sala.");
+      setCreating(false);
+    }
+  }
+
   function handleJoin(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (outdated) return;
+    if (!roomCode.trim()) {
+      setJoinError("Cole o código ou o link que mandaram para você.");
+      return;
+    }
     const id = parseRoomInput(roomCode);
     if (!id) {
-      setJoinError("Isso não parece um código ou link de sala do MyScreen.");
+      setJoinError("Isso não é um código nem um link de sala. Confira se veio inteiro, como abc-def-ghi.");
       return;
     }
     setJoinError(null);
@@ -73,204 +115,186 @@ export function Home({ onEnterRoom }: { onEnterRoom: (id: string) => void }) {
   }
 
   return (
-    <div className="flex h-full flex-col">
+    <div className="flex h-full flex-col bg-paper">
       <AppBar>
-        <IconButton label="Configurações do app" size="sm" onClick={() => setSettingsOpen(true)}>
-          <Settings2 className="size-[1.0625rem]" strokeWidth={1.75} aria-hidden />
-        </IconButton>
-        <ThemeToggle />
+        <span className="mr-2 hidden items-center gap-2 text-[0.8125rem] text-ink-2 sm:flex">
+          <span aria-hidden className="size-2 rounded-full bg-ok" />
+          Conectado a{" "}
+          <span className="font-mono text-[0.75rem] text-ink">{platform.serverUrl().replace(/^https?:\/\//, "")}</span>
+        </span>
+        <Button tone="quiet" size="sm" onClick={() => setSettingsOpen(true)}>
+          <Settings size={17} strokeWidth={1.75} aria-hidden />
+          Configurações
+        </Button>
       </AppBar>
 
+      <UpdateStrip status={update} />
+
       <main className="min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto w-full max-w-[1000px] px-6 pt-14 pb-12">
+        <div className="mx-auto flex w-full max-w-[52.5rem] flex-col gap-10 px-5 pt-10 pb-14">
           {outdated ? (
-            <Sheet className="mb-6 border-alert-line bg-alert-wash px-5 py-4">
-              <p role="alert" className="text-[0.875rem] text-alert">
-                Esta versão do app ({version}) é antiga demais para o servidor, que pede a {minVersion} ou mais
-                nova. {update.state === "ready" ? "A atualização já foi baixada." : "Atualize para entrar nas salas."}
-              </p>
-            </Sheet>
+            <p
+              role="alert"
+              className="flex gap-3 bg-alert-wash px-5 py-4 text-[0.875rem] leading-[1.5] text-alert [border-radius:var(--radius-sheet)]"
+            >
+              <AlertTriangle size={18} strokeWidth={1.75} aria-hidden className="mt-0.5 shrink-0" />
+              Esta versão do app ({version}) é antiga demais para o servidor, que pede a {minVersion} ou mais nova.{" "}
+              {update.state === "ready" ? "A atualização já foi baixada." : "Atualize para entrar nas salas."}
+            </p>
           ) : null}
 
-          {update.state === "ready" ? (
-            <Sheet className="mb-6 flex flex-wrap items-center justify-between gap-3 px-5 py-3.5">
-              <p className="flex items-center gap-2 text-[0.875rem] text-ink-2">
-                <Download size={16} strokeWidth={1.75} aria-hidden className="text-ink" />
-                A versão {update.version} está pronta.
+          {/* A sala de sempre: mesmo código, nada para criar. */}
+          <section
+            aria-labelledby="geral-t"
+            className="flex flex-wrap items-center gap-4 bg-sheet py-5 pr-5 pl-6 [border-radius:var(--radius-sheet)]"
+          >
+            <div className="min-w-[12rem] flex-1">
+              <h1 id="geral-t" className="text-[1.25rem] font-bold tracking-[-0.01em] text-ink">
+                {GENERAL_ROOM_TITLE}
+              </h1>
+              <p className="mt-1 text-[0.875rem] leading-[1.45] text-ink-2">
+                A sala aberta deste servidor. Entra direto, sem código e sem senha.
               </p>
-              <Button tone="primary" size="sm" onClick={() => window.myscreen.updates.install()}>
-                Reiniciar e atualizar
-              </Button>
-            </Sheet>
-          ) : update.state === "available" ? (
-            <Sheet className="mb-6 flex flex-wrap items-center justify-between gap-3 px-5 py-3.5">
-              <p className="flex items-center gap-2 text-[0.875rem] text-ink-2">
-                <Download size={16} strokeWidth={1.75} aria-hidden className="text-ink" />
-                A versão {update.version} está disponível.
-              </p>
-              <Button tone="primary" size="sm" onClick={() => window.myscreen.updates.download()}>
-                Baixar
-              </Button>
-            </Sheet>
-          ) : update.state === "downloading" ? (
-            <p className="mb-6 font-mono text-[0.75rem] text-ink-3">Baixando atualização… {update.percent}%</p>
-          ) : null}
-
-          <h1 className="max-w-[38rem] text-[2.5rem] font-semibold tracking-[-0.035em] text-ink [line-height:1.05] [text-wrap:balance]">
-            Sua tela, o som do PC e a sua câmera, na mesma faixa.
-          </h1>
-          <p className="mt-4 max-w-[60ch] text-[1rem] leading-[1.6] text-ink-2 [text-wrap:pretty]">
-            Crie uma sala e mande o link — quem não tem o app entra pelo navegador. Daqui, o som do sistema vai
-            sem eco da chamada, e dá para levar só o som da janela escolhida.
-          </p>
-
-          {/* Atalho para a sala de sempre: mesmo código, nada para criar. */}
-          <Sheet className="mt-10 flex flex-wrap items-center justify-between gap-x-6 gap-y-4 px-6 py-5 sm:px-7">
-            <div className="flex min-w-0 items-center gap-4">
-              <span
-                aria-hidden
-                className="flex size-11 shrink-0 items-center justify-center bg-band-2 text-ink [border-radius:var(--radius-cell)]"
-              >
-                <Users size={20} strokeWidth={1.75} />
-              </span>
-              <div className="min-w-0">
-                <h2 className="text-[1.125rem] font-semibold tracking-[-0.02em] text-ink">{GENERAL_ROOM_TITLE}</h2>
-                <p className="mt-0.5 text-[0.875rem] leading-[1.5] text-ink-2">
-                  A sala de sempre, com o mesmo código:{" "}
-                  <span className="font-mono text-[0.8125rem] text-ink">{GENERAL_ROOM_ID}</span>
-                </p>
-              </div>
             </div>
             <Button
               tone="primary"
               size="lg"
               disabled={outdated}
+              className="max-sm:w-full"
               onClick={() => {
                 rememberRoom(GENERAL_ROOM_ID, GENERAL_ROOM_TITLE);
                 onEnterRoom(GENERAL_ROOM_ID);
               }}
             >
+              <LogIn size={18} strokeWidth={1.75} aria-hidden />
               Entrar na {GENERAL_ROOM_TITLE}
-              <ArrowRight size={17} strokeWidth={1.75} aria-hidden />
             </Button>
-          </Sheet>
+          </section>
 
-          <Sheet className="mt-6 overflow-hidden">
-            <div className="grid md:grid-cols-2">
-              <form onSubmit={handleCreate} className="flex flex-col p-6 sm:p-7">
-                <h2 className="text-[1.125rem] font-semibold tracking-[-0.02em] text-ink">Criar uma sala</h2>
-                <p className="mt-1 text-[0.875rem] leading-[1.5] text-ink-2">
-                  Você entra primeiro e manda o link para quem vai assistir.
+          <section
+            aria-label="Outras salas"
+            className="grid gap-8 bg-sheet p-6 md:grid-cols-[1fr_1px_1fr] [border-radius:var(--radius-sheet)]"
+          >
+            <form onSubmit={handleCreate} className="flex flex-col gap-3.5">
+              <div>
+                <h2 className="text-[1rem] font-semibold text-ink">Criar uma sala</h2>
+                <p className="mt-1 text-[0.8125rem] leading-[1.45] text-ink-3">Você é o anfitrião enquanto ela existir.</p>
+              </div>
+              <label className="flex flex-col gap-1.5 text-[0.8125rem] font-medium text-ink-2">
+                Nome da sala
+                <input
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  maxLength={120}
+                  placeholder="Revisão do deploy"
+                  autoComplete="off"
+                  className={field}
+                />
+              </label>
+              <label className="flex flex-col gap-1.5 text-[0.8125rem] font-medium text-ink-2">
+                <span>
+                  Senha <span className="font-normal text-ink-3">(opcional)</span>
+                </span>
+                <input
+                  type="password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="Em branco, a sala fica aberta"
+                  autoComplete="new-password"
+                  className={field}
+                />
+              </label>
+              {createError ? (
+                <p role="alert" className="text-[0.8125rem] text-alert">
+                  {createError}
                 </p>
-                <div className="mt-6 space-y-4">
-                  <div>
-                    <label htmlFor="room-title" className="label-col block">
-                      Nome da sala (opcional)
-                    </label>
-                    <input
-                      id="room-title"
-                      value={title}
-                      onChange={(e) => setTitle(e.target.value)}
-                      maxLength={120}
-                      placeholder="Ex: Revisão do deploy"
-                      autoComplete="off"
-                      className={`${bigInput} mt-2`}
-                    />
-                  </div>
-                  <div>
-                    <label htmlFor="room-password" className="label-col block">
-                      Senha (opcional)
-                    </label>
-                    <div className="relative mt-2">
-                      <Lock
-                        size={16}
-                        strokeWidth={1.75}
-                        aria-hidden
-                        className="pointer-events-none absolute top-1/2 left-4 -translate-y-1/2 text-ink-3"
-                      />
-                      <input
-                        id="room-password"
-                        type="password"
-                        value={password}
-                        onChange={(e) => setPassword(e.target.value)}
-                        placeholder="Deixe em branco para sala aberta"
-                        autoComplete="new-password"
-                        className={`${bigInput} pl-11`}
-                      />
-                    </div>
-                  </div>
-                </div>
-                {createError ? (
-                  <p
-                    role="alert"
-                    className="mt-4 border border-alert-line bg-alert-wash px-4 py-3 text-[0.875rem] text-alert [border-radius:var(--radius-cell)]"
-                  >
-                    {createError}
-                  </p>
-                ) : null}
-                <Button type="submit" tone="primary" disabled={creating || outdated} className="mt-6 self-start">
-                  <Plus size={17} strokeWidth={2} aria-hidden />
+              ) : null}
+              <div className="mt-1 flex flex-wrap gap-2">
+                <Button type="submit" tone="primary" disabled={creating || outdated} className="min-w-[9rem] flex-1">
                   {creating ? "Criando sala…" : "Criar e entrar"}
                 </Button>
-              </form>
-
-              <form
-                onSubmit={handleJoin}
-                className="flex flex-col border-t border-rule bg-band p-6 sm:p-7 md:border-t-0 md:border-l"
-              >
-                <h2 className="text-[1.125rem] font-semibold tracking-[-0.02em] text-ink">Entrar em uma sala</h2>
-                <p className="mt-1 text-[0.875rem] leading-[1.5] text-ink-2">
-                  Cole o link que recebeu, ou só o código da sala.
-                </p>
-                <div className="mt-6">
-                  <label htmlFor="room-code" className="label-col block">
-                    Código ou link da reunião
-                  </label>
-                  <input
-                    id="room-code"
-                    value={roomCode}
-                    onChange={(e) => {
-                      setRoomCode(e.target.value);
-                      setJoinError(null);
-                    }}
-                    placeholder="abc-def-ghi"
-                    autoComplete="off"
-                    spellCheck={false}
-                    className={`${bigInput} mt-2 font-mono`}
-                  />
-                </div>
-                {joinError ? (
-                  <p role="alert" className="mt-3 text-[0.8125rem] text-alert">
-                    {joinError}
-                  </p>
-                ) : null}
-                <Button type="submit" disabled={!roomCode.trim() || outdated} className="mt-6 self-start">
-                  Entrar
-                  <ArrowRight size={17} strokeWidth={1.75} aria-hidden />
+                <Button
+                  tone="secondary"
+                  disabled={creating || outdated}
+                  className="min-w-[9rem] flex-1"
+                  onClick={() => void handleInstant()}
+                >
+                  Reunião instantânea
                 </Button>
-              </form>
-            </div>
-          </Sheet>
+              </div>
+            </form>
 
-          {recent.length > 0 ? (
-            <section className="mt-12">
-              <h2 className="flex items-center gap-2 border-b border-rule pb-3 text-[0.9375rem] font-semibold text-ink">
-                <Clock size={15} strokeWidth={1.75} aria-hidden className="text-ink-3" />
-                Salas recentes
-              </h2>
-              <ul className="divide-y divide-rule">
+            <span aria-hidden className="bg-rule max-md:h-px" />
+
+            <form onSubmit={handleJoin} className="flex flex-col gap-3.5">
+              <div>
+                <h2 className="text-[1rem] font-semibold text-ink">Entrar com código ou link</h2>
+                <p className="mt-1 text-[0.8125rem] leading-[1.45] text-ink-3">O que mandaram para você.</p>
+              </div>
+              <label className="flex flex-col gap-1.5 text-[0.8125rem] font-medium text-ink-2">
+                Código ou link
+                <input
+                  value={roomCode}
+                  onChange={(e) => {
+                    setRoomCode(e.target.value);
+                    setJoinError(null);
+                  }}
+                  aria-invalid={joinError ? true : undefined}
+                  aria-describedby="code-help"
+                  placeholder="abc-def-ghi"
+                  autoComplete="off"
+                  spellCheck={false}
+                  className={cn(field, "font-mono", joinError && "shadow-[inset_0_0_0_1px_var(--color-live)]")}
+                />
+              </label>
+              {joinError ? (
+                <p id="code-help" role="alert" className="flex gap-2 text-[0.8125rem] leading-[1.45] text-alert">
+                  <AlertTriangle size={15} strokeWidth={1.75} aria-hidden className="mt-0.5 shrink-0" />
+                  {joinError}
+                </p>
+              ) : (
+                <p id="code-help" className="text-[0.8125rem] leading-[1.5] text-ink-3">
+                  Vale o código, o link do site ou{" "}
+                  <span className="font-mono text-[0.75rem] text-ink-2">myscreen://room/…</span>
+                </p>
+              )}
+              <Button
+                type="submit"
+                tone={parseRoomInput(roomCode) ? "primary" : "secondary"}
+                disabled={outdated}
+                className="mt-auto"
+              >
+                Entrar
+              </Button>
+            </form>
+          </section>
+
+          <section aria-labelledby="rec-t">
+            <h2 id="rec-t" className="mb-2 ml-3 text-[0.875rem] font-semibold text-ink-2">
+              Recentes
+            </h2>
+            {recent.length > 0 ? (
+              <ul className="flex flex-col gap-0.5">
                 {recent.map((r) => (
-                  <li key={r.id} className="flex items-center gap-3 py-2">
+                  <li key={r.id} className="group relative">
                     <button
                       type="button"
                       disabled={outdated}
                       onClick={() => onEnterRoom(r.id)}
-                      className="flex min-w-0 flex-1 items-baseline gap-3 px-2 py-1.5 text-left transition-colors hover:bg-band disabled:opacity-50 [border-radius:var(--radius-cell)]"
+                      className="flex w-full items-center gap-3 py-2 pr-14 pl-3 text-left transition-colors hover:bg-band disabled:opacity-50 [border-radius:var(--radius-cell)]"
                     >
-                      <span className="truncate text-[0.9375rem] font-medium text-ink">{r.title}</span>
-                      <span className="shrink-0 font-mono text-[0.75rem] text-ink-3">{r.id}</span>
-                      <span className="ml-auto shrink-0 font-mono text-[0.6875rem] text-ink-3">
-                        {new Date(r.at).toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" })}
+                      <span
+                        aria-hidden
+                        className="flex size-9 shrink-0 items-center justify-center rounded-full text-[0.8125rem] font-semibold text-white"
+                        style={{ background: toneFor(r.id) }}
+                      >
+                        {initialsOf(r.title)}
+                      </span>
+                      <span className="flex min-w-0 flex-col">
+                        <span className="truncate text-[0.9375rem] font-medium text-ink">{r.title}</span>
+                        <span className="text-[0.75rem] text-ink-3">
+                          <span className="font-mono">{r.id}</span> · {whenLabel(r.at)}
+                        </span>
                       </span>
                     </button>
                     <button
@@ -281,23 +305,75 @@ export function Home({ onEnterRoom }: { onEnterRoom: (id: string) => void }) {
                         forgetRoom(r.id);
                         setRecent(readRecent());
                       }}
-                      className="shrink-0 p-1.5 text-ink-3 transition-colors hover:bg-band-2 hover:text-ink [border-radius:var(--radius-cell)]"
+                      className="absolute top-1/2 right-2.5 flex size-8 -translate-y-1/2 items-center justify-center text-ink-3 opacity-0 transition-opacity group-hover:opacity-100 hover:bg-rule-2 hover:text-ink focus-visible:opacity-100 [border-radius:6px]"
                     >
-                      <X size={14} strokeWidth={1.75} aria-hidden />
+                      <X size={15} strokeWidth={1.75} aria-hidden />
                     </button>
                   </li>
                 ))}
               </ul>
-            </section>
-          ) : null}
+            ) : (
+              <p className="mx-3 text-[0.875rem] leading-[1.5] text-ink-3">As salas em que você entrar aparecem aqui.</p>
+            )}
+          </section>
 
-          <p className="mt-16 font-mono text-[0.6875rem] text-ink-3">
-            MyScreen {version} · {platform.serverUrl().replace(/^https?:\/\//, "")}
-          </p>
+          <p className="mx-3 font-mono text-[0.6875rem] text-ink-3">MyScreen {version}</p>
         </div>
       </main>
 
       <AppSettingsDialog open={settingsOpen} onClose={() => setSettingsOpen(false)} />
+    </div>
+  );
+}
+
+/**
+ * Faixa de atualização logo abaixo do topo: baixando (quanto, de quanto, a
+ * que velocidade), disponível (botão Baixar) ou pronta (Reiniciar e atualizar).
+ */
+function UpdateStrip({ status }: { status: UpdateStatus }) {
+  if (status.state !== "downloading" && status.state !== "available" && status.state !== "ready") return null;
+  return (
+    <div role="status" aria-live="polite" className="relative shrink-0 border-t border-band-2 bg-sheet">
+      <div className="mx-auto flex max-w-[52.5rem] flex-wrap items-center gap-x-3 gap-y-1 px-5 py-2.5 text-[0.8125rem]">
+        {status.state === "downloading" ? (
+          <>
+            <Download size={16} strokeWidth={1.75} aria-hidden className="shrink-0 text-ink-2" />
+            <span className="font-semibold text-ink">
+              Baixando {status.version ? `a versão ${status.version}` : "a atualização"}
+            </span>
+            <DownloadFacts status={status} className="flex flex-wrap gap-x-3 text-ink-2" />
+            <span className="ml-auto font-semibold text-ink tabular-nums">{status.percent}%</span>
+          </>
+        ) : status.state === "available" ? (
+          <>
+            <Download size={16} strokeWidth={1.75} aria-hidden className="shrink-0 text-ink-2" />
+            <span className="min-w-[12rem] flex-1 text-ink-2">
+              <span className="font-semibold text-ink">A versão {status.version} está disponível.</span>
+            </span>
+            <Button tone="primary" size="sm" onClick={() => window.myscreen.updates.download()}>
+              Baixar
+            </Button>
+          </>
+        ) : (
+          <>
+            <Check size={16} strokeWidth={2} aria-hidden className="shrink-0 text-ok" />
+            <span className="min-w-[12rem] flex-1 text-ink-2">
+              <span className="font-semibold text-ink">A versão {status.version} está pronta.</span> Instale quando
+              quiser, nunca no meio de uma chamada.
+            </span>
+            <Button tone="primary" size="sm" onClick={() => window.myscreen.updates.install()}>
+              Reiniciar e atualizar
+            </Button>
+          </>
+        )}
+      </div>
+      {status.state === "downloading" ? (
+        <ProgressBar
+          percent={status.percent}
+          label={`Download da atualização: ${status.percent}%`}
+          className="absolute inset-x-0 bottom-0 block h-[3px] bg-band-2"
+        />
+      ) : null}
     </div>
   );
 }

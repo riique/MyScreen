@@ -426,7 +426,7 @@ export function GreenRoom({
           {permissionErrorMessage ? (
             <p
               role="alert"
-              className="mt-4 border border-alert-line bg-alert-wash px-3 py-2.5 text-[0.8125rem] leading-[1.5] text-alert"
+              className="mt-4 bg-alert-wash px-3 py-2.5 text-[0.8125rem] leading-[1.5] text-alert [border-radius:var(--radius-cell)]"
             >
               {permissionErrorMessage}
               {permissionError === "privacy" ? (
@@ -434,14 +434,14 @@ export function GreenRoom({
                   <button
                     type="button"
                     onClick={() => window.myscreen.app.openPrivacySettings("webcam")}
-                    className="border border-alert-line bg-sheet px-2.5 py-1 text-[0.75rem] font-semibold text-alert transition-colors hover:bg-alert-wash-2 [border-radius:var(--radius-cell)]"
+                    className="bg-alert-wash-2 px-2.5 py-1 text-[0.75rem] font-semibold text-alert transition-colors hover:brightness-125 [border-radius:var(--radius-cell)]"
                   >
                     Abrir privacidade da câmera
                   </button>
                   <button
                     type="button"
                     onClick={() => window.myscreen.app.openPrivacySettings("microphone")}
-                    className="border border-alert-line bg-sheet px-2.5 py-1 text-[0.75rem] font-semibold text-alert transition-colors hover:bg-alert-wash-2 [border-radius:var(--radius-cell)]"
+                    className="bg-alert-wash-2 px-2.5 py-1 text-[0.75rem] font-semibold text-alert transition-colors hover:brightness-125 [border-radius:var(--radius-cell)]"
                   >
                     Abrir privacidade do microfone
                   </button>
@@ -580,8 +580,8 @@ function ToggleCell({
       aria-pressed={on}
       aria-label={on ? pressedLabel : unpressedLabel}
       title={label}
-      className={`flex size-11 items-center justify-center rounded-full transition-colors duration-150 disabled:pointer-events-none disabled:opacity-55 ${
-        on ? "bg-white/90 text-[#0f111a] hover:bg-white" : "bg-black/65 text-white ring-1 ring-white/25 hover:bg-black/75"
+      className={`flex size-11 items-center justify-center rounded-[10px] transition-colors duration-150 disabled:pointer-events-none disabled:opacity-55 ${
+        on ? "bg-[#1e1f22] text-[#dbdee1] hover:bg-[#2e3035] hover:text-white" : "bg-[#3a1d22] text-[#f23f43] hover:bg-[#4a2229]"
       }`}
     >
       {icon}

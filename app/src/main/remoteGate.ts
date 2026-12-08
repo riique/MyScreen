@@ -1,4 +1,4 @@
-import { toPhysical, type Rect } from "../shared/remote/geometry";
+import { fromPhysical, toPhysical, type Rect } from "../shared/remote/geometry";
 import {
   AUTH_TIMEOUT_MS,
   CLIP_FIRST,
@@ -80,6 +80,11 @@ export interface GateDeps {
   askConsent(req: ConsentRequest): void;
   closeConsent(reqId: string): void;
   sessionChanged(info: SessionInfo | null, ended?: { reason: RevokeReason; identity: string; name: string }): void;
+  /**
+   * O cursor de quem controla mexeu ou clicou aqui (pixels físicos), para o
+   * PC controlado desenhar o cursor dele e a animação de clique.
+   */
+  peerPointer?(px: number, py: number, click: boolean): void;
 }
 
 /** Balde de fichas: 240 eventos/s sustentados, rajada de 480. */
@@ -115,7 +120,12 @@ type Session = {
   /** A pessoa do PC mexeu no mouse: até este instante, o mouse é dela. */
   localUntil: number;
   localTimer: unknown;
+  /** Último cursor local mandado a quem controla (movimento sai a ~30 por segundo). */
+  pointerAt: number;
 };
+
+/** Intervalo mínimo entre dois movimentos do cursor local mandados a quem controla. */
+const POINTER_EVERY_MS = 33;
 
 const BLOCKED_NOTICE_MS = 1500;
 /** Depois do último movimento físico, quanto tempo o mouse continua com a pessoa do PC. */
@@ -309,6 +319,7 @@ export class RemoteGate {
       refilledAt: this.deps.now(),
       blockedNoticeAt: -Infinity,
       clip: null,
+      pointerAt: -Infinity,
     };
     this.deps.send(peer.identity, {
       t: "grant",
@@ -384,6 +395,7 @@ export class RemoteGate {
       case "move": {
         const [px, py] = toPhysical(ev.x, ev.y, s.display);
         this.deps.inject({ t: "move", px, py });
+        this.deps.peerPointer?.(px, py, false);
         return true;
       }
       case "button": {
@@ -395,6 +407,7 @@ export class RemoteGate {
           if (!s.pressedButtons.delete(ev.button)) return false;
         }
         this.deps.inject({ t: "button", button: ev.button, down: ev.down, px, py });
+        this.deps.peerPointer?.(px, py, ev.down);
         return true;
       }
       case "wheel": {
@@ -501,9 +514,24 @@ export class RemoteGate {
    * controla segurava é solto, o input dele é descartado e ele vê o aviso.
    * Volta sozinho LOCAL_YIELD_MS depois do último movimento.
    */
-  localMouse(): void {
+  localMouse(px?: number, py?: number, click = false): void {
     const s = this.session;
     if (!s) return;
+    // O cursor da pessoa vai para quem controla, que o vê como um segundo cursor.
+    if (px !== undefined && py !== undefined) {
+      const now = this.deps.now();
+      const at = fromPhysical(px, py, s.display);
+      if (at && (click || now - s.pointerAt >= POINTER_EVERY_MS)) {
+        s.pointerAt = now;
+        this.deps.send(s.peer.identity, {
+          t: "pointer",
+          sessionId: s.sessionId,
+          x: at[0],
+          y: at[1],
+          ...(click ? { click: true as const } : {}),
+        });
+      }
+    }
     const was = this.localActive(s);
     s.localUntil = this.deps.now() + LOCAL_YIELD_MS;
     if (was) return;

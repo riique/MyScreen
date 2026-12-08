@@ -22,7 +22,8 @@ export type Native = {
   InputInjector: new () => Injector;
   startKeyboardHook(ownPid: number, onKey: (packed: number) => void): void;
   stopKeyboardHook(): void;
-  startMouseWatch(onLocal: () => void): void;
+  /** `onLocal([x, y, tipo])`: pixels físicos; tipo 0 movimento, 1 botão apertado, 2 solto/roda. Módulo antigo chama sem nada. */
+  startMouseWatch(onLocal: (point?: number[]) => void): void;
   stopMouseWatch(): void;
   runElevated(exe: string, args: string, hwnd: number, wait?: boolean): Promise<boolean>;
   uacServicePath?(): string | null;

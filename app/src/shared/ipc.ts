@@ -145,7 +145,17 @@ export type UpdateStatus =
   | { state: "checking" }
   | { state: "uptodate"; checkedAt: number }
   | { state: "available"; version: string }
-  | { state: "downloading"; percent: number }
+  | {
+      state: "downloading";
+      percent: number;
+      /** A versão sendo baixada, quando já se sabe qual é. */
+      version: string | null;
+      /** Bytes já baixados e o total do instalador (0 enquanto não se sabe). */
+      transferred: number;
+      total: number;
+      /** Velocidade medida pelo electron-updater, em bytes por segundo. */
+      bytesPerSecond: number;
+    }
   | { state: "ready"; version: string }
   | { state: "error"; message: string };
 

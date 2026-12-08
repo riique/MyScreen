@@ -1,8 +1,16 @@
 import { useEffect, useRef } from "react";
+import { COORD_MAX } from "@shared/remote/protocol";
 import { contentRect, toNormalized } from "@shared/remote/geometry";
 import { scancodeFor } from "@shared/remote/keymap";
 import type { RichClipboard } from "@shared/ipc";
 import { WheelAccumulator, clipChunks, type InputEvent } from "@shared/remote/protocol";
+import type { PeerPointer } from "./useRemoteControlViewer";
+
+/** Você (quem controla) em verde; a pessoa do outro lado em rosa — nos dois PCs. */
+export const SELF_COLOR = "#3ddc97";
+export const PEER_COLOR = "#f47fb0";
+/** Parado este tempo, o cursor da outra pessoa some (ela largou o mouse). */
+const PEER_IDLE_MS = 4000;
 
 /** Ler arquivos grandes do disco leva um tempo; mais que isso, desiste desta vez. */
 const CLIP_READ_TIMEOUT_MS = 3000;
@@ -26,12 +34,57 @@ export function ControlOverlay({
   send,
   sendClip,
   label,
+  peerName,
+  onPeerPointer,
 }: {
   send: (ev: InputEvent) => void;
   sendClip: (clip: RichClipboard) => Promise<void>;
   label: string;
+  /** Nome de quem é controlado, na etiqueta do cursor dela. */
+  peerName: string;
+  onPeerPointer: (fn: (p: PeerPointer) => void) => () => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
+  const peerRef = useRef<HTMLDivElement>(null);
+  const ripplesRef = useRef<HTMLDivElement>(null);
+
+  /* Dois cursores: o seu é o do Windows, aqui; o da outra pessoa chega pela
+     rede e é desenhado em rosa, com o nome. Todo clique — o seu e o dela —
+     vira uma bola que abre e some, como no AnyDesk, para cada um ver onde o
+     outro clicou. Tudo por DOM direto: movimento chega a ~30 por segundo. */
+  useEffect(() => {
+    const el = ref.current;
+    const peer = peerRef.current;
+    const layer = ripplesRef.current;
+    if (!el || !peer || !layer) return;
+    let idle: ReturnType<typeof setTimeout> | undefined;
+    const toElement = (x: number, y: number): [number, number] | null => {
+      const video = el.parentElement?.querySelector("video");
+      if (!video || !video.videoWidth) return null;
+      const box = el.getBoundingClientRect();
+      const r = contentRect(box.width, box.height, video.videoWidth, video.videoHeight);
+      return [r.x + (x / COORD_MAX) * r.w, r.y + (y / COORD_MAX) * r.h];
+    };
+    const off = onPeerPointer((p) => {
+      const at = toElement(p.x, p.y);
+      if (!at) return;
+      peer.style.transform = `translate(${at[0]}px, ${at[1]}px)`;
+      peer.dataset.on = "1";
+      clearTimeout(idle);
+      idle = setTimeout(() => delete peer.dataset.on, PEER_IDLE_MS);
+      if (p.click) ripple(layer, at[0], at[1], PEER_COLOR);
+    });
+    const onDown = (e: PointerEvent) => {
+      const box = el.getBoundingClientRect();
+      ripple(layer, e.clientX - box.left, e.clientY - box.top, SELF_COLOR);
+    };
+    el.addEventListener("pointerdown", onDown);
+    return () => {
+      off();
+      clearTimeout(idle);
+      el.removeEventListener("pointerdown", onDown);
+    };
+  }, [onPeerPointer]);
   const sendRef = useRef(send);
   sendRef.current = send;
   const sendClipRef = useRef(sendClip);
@@ -269,7 +322,42 @@ export function ControlOverlay({
       tabIndex={0}
       role="application"
       aria-label={label}
-      className="absolute inset-0 z-[5] cursor-default touch-none outline-none"
-    />
+      className="absolute inset-0 z-[5] cursor-default touch-none overflow-hidden outline-none"
+    >
+      <div ref={ripplesRef} aria-hidden className="pointer-events-none absolute inset-0" />
+      <div
+        ref={peerRef}
+        aria-hidden
+        className="pointer-events-none absolute top-0 left-0 opacity-0 transition-opacity duration-200 data-[on]:opacity-100"
+      >
+        <svg width="22" height="26" viewBox="0 0 22 26" className="drop-shadow-[0_1px_2px_rgb(0_0_0/0.5)]">
+          <path
+            d="M2 2v19l5-4.6 3.4 7.4 3.6-1.7-3.4-7.3H17Z"
+            fill={PEER_COLOR}
+            stroke="#1a0f14"
+            strokeWidth="1.6"
+            strokeLinejoin="round"
+          />
+        </svg>
+        <span
+          className="absolute top-5 left-4 rounded-[5px] px-1.5 py-px text-[0.75rem] font-semibold whitespace-nowrap text-[#1a0f14] shadow-[0_2px_6px_rgb(0_0_0/0.35)]"
+          style={{ background: PEER_COLOR }}
+        >
+          {peerName}
+        </span>
+      </div>
+    </div>
   );
+}
+
+/** A bola do clique: abre, encolhe um pouco e some. */
+function ripple(layer: HTMLElement, x: number, y: number, color: string): void {
+  const r = document.createElement("span");
+  r.className = "rc-ripple";
+  r.style.left = `${x}px`;
+  r.style.top = `${y}px`;
+  r.style.setProperty("--rc-color", color);
+  layer.appendChild(r);
+  r.addEventListener("animationend", () => r.remove(), { once: true });
+  setTimeout(() => r.remove(), 1000);
 }

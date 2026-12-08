@@ -24,6 +24,19 @@ let started = false;
 let manualCheck = false;
 /** O usuário pediu para instalar: conferido o feed, instala o que estiver pronto. */
 let installRequested = false;
+/** A versão nova anunciada pelo feed, para a tela de download dizer qual é. */
+let pendingVersion: string | null = null;
+
+function downloadingStatus(p?: { percent: number; transferred: number; total: number; bytesPerSecond: number }): UpdateStatus {
+  return {
+    state: "downloading",
+    percent: p ? Math.max(0, Math.min(100, Math.floor(p.percent))) : 0,
+    version: pendingVersion,
+    transferred: p?.transferred ?? 0,
+    total: p?.total ?? 0,
+    bytesPerSecond: p?.bytesPerSecond ?? 0,
+  };
+}
 
 function publish(next: UpdateStatus): void {
   status = next;
@@ -58,6 +71,7 @@ export function startUpdater(): void {
   });
   autoUpdater.on("update-available", (info) => {
     manualCheck = false;
+    pendingVersion = info.version;
     const stale = status.state === "ready" && status.version !== info.version;
     if (status.state === "ready" && !stale) {
       // A pronta já é a mais nova (sem download automático não há evento depois).
@@ -65,7 +79,7 @@ export function startUpdater(): void {
       return;
     }
     if (autoUpdater.autoDownload) {
-      publish({ state: "downloading", percent: 0 });
+      publish(downloadingStatus());
     } else if (stale || installRequested) {
       // Já aceitou baixar uma versão: a mais nova entra no lugar dela sem perguntar.
       startDownload();
@@ -73,7 +87,7 @@ export function startUpdater(): void {
       publish({ state: "available", version: info.version });
     }
   });
-  autoUpdater.on("download-progress", (p) => publish({ state: "downloading", percent: Math.round(p.percent) }));
+  autoUpdater.on("download-progress", (p) => publish(downloadingStatus(p)));
   autoUpdater.on("update-downloaded", (info) => {
     publish({ state: "ready", version: info.version });
     finishInstallRequest();
@@ -115,7 +129,7 @@ export function downloadUpdate(): void {
 }
 
 function startDownload(): void {
-  publish({ state: "downloading", percent: 0 });
+  publish(downloadingStatus());
   void autoUpdater.downloadUpdate().catch(() => {});
 }
 

@@ -5,10 +5,11 @@ export const THEME_STORAGE_KEY = "myscreen-theme";
 export function readThemePreference(): ThemePreference {
   try {
     const v = localStorage.getItem(THEME_STORAGE_KEY);
-    // Padrão claro; o escuro e "seguir o Windows" são escolhas da pessoa.
-    return v === "dark" || v === "system" ? v : "light";
+    // Padrão escuro (o visual de sala do Discord); claro e "seguir o Windows"
+    // são escolhas da pessoa.
+    return v === "light" || v === "system" ? v : "dark";
   } catch {
-    return "light";
+    return "dark";
   }
 }
 
@@ -22,7 +23,7 @@ export function effectiveTheme(pref: ThemePreference): "light" | "dark" {
 
 /**
  * Aplica o tema no documento e avisa o processo principal (a barra de título
- * nativa acompanha as cores da folha). Sem escolha, claro.
+ * nativa acompanha as cores do tema). Sem escolha, escuro.
  */
 export function applyTheme(pref: ThemePreference, animate = false): void {
   const root = document.documentElement;

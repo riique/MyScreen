@@ -83,7 +83,14 @@ export interface RemoteViewer {
   requestAdmin(): void;
   stopAdmin(): void;
   adminClick(generation: number, x: number, y: number): void;
+  /**
+   * O cursor de quem é controlado (0..65535 do quadro), a cada movimento e
+   * clique do mouse de verdade dela. Fora do React: chega a ~30 por segundo.
+   */
+  onPeerPointer(fn: (p: PeerPointer) => void): () => void;
 }
+
+export type PeerPointer = { x: number; y: number; click: boolean };
 
 const PING_INTERVAL_MS = 2000;
 /** Sem resposta do outro lado em tanto tempo, a transferência é dada como perdida. */
@@ -147,6 +154,13 @@ export function useRemoteControlViewer(room: Room): RemoteViewer {
   const pings = useRef(new Map<number, number>());
   const pingN = useRef(0);
   const blockedTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const pointerListeners = useRef(new Set<(p: PeerPointer) => void>());
+  const onPeerPointer = useCallback((fn: (p: PeerPointer) => void) => {
+    pointerListeners.current.add(fn);
+    return () => {
+      pointerListeners.current.delete(fn);
+    };
+  }, []);
   useEffect(() => () => clearTimeout(blockedTimer.current), []);
   const [clipNotice, setClipNotice] = useState<ClipNotice | null>(null);
   const clipTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -394,6 +408,12 @@ export function useRemoteControlViewer(room: Room): RemoteViewer {
           blockedTimer.current = setTimeout(() => set(false), 3500);
           break;
         }
+        case "pointer": {
+          if (s.phase !== "active" || msg.sessionId !== s.sessionId) return;
+          const p: PeerPointer = { x: msg.x, y: msg.y, click: msg.click === true };
+          for (const fn of pointerListeners.current) fn(p);
+          break;
+        }
         case "clip": {
           if (s.phase !== "active" || msg.sessionId !== s.sessionId) return;
           const resolve = clipWaits.current.get(msg.clipId);
@@ -571,5 +591,6 @@ export function useRemoteControlViewer(room: Room): RemoteViewer {
     requestAdmin,
     stopAdmin,
     adminClick,
+    onPeerPointer,
   };
 }

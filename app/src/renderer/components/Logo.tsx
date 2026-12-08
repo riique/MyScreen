@@ -1,43 +1,29 @@
 import { cn } from "@/lib/utils";
 
 /**
- * A marca: a tela no ar (brand/mark.svg) desenhada inline para seguir o tema:
- * o quadrado é a tinta da vez, a tela é a superfície, as ondas voltam à tinta
- * e o ponto é o vermelho de "no ar". `live` faz o ponto respirar enquanto
- * você transmite.
+ * A marca (brand/mark.svg): o quadrado violeta com uma tela de canto aberto e
+ * um cursor saindo por ele — compartilhar a tela e controlar a de outra
+ * pessoa. `live` acende o ponto vermelho de "no ar" no canto, respirando,
+ * enquanto você transmite.
  */
-const ARCS = [
-  { d: "M604.2 405.0A124 124 0 0 1 604.2 571.0", o: 1 },
-  { d: "M419.8 405.0A124 124 0 0 0 419.8 571.0", o: 1 },
-  { d: "M663.6 351.5A204 204 0 0 1 663.6 624.5", o: 0.42 },
-  { d: "M360.4 351.5A204 204 0 0 0 360.4 624.5", o: 0.42 },
-];
-
 export function LogoMark({ className, live = false }: { className?: string; live?: boolean }) {
   return (
-    <svg viewBox="0 0 1024 1024" aria-hidden className={cn("size-6 shrink-0", className)}>
-      <rect width="1024" height="1024" rx="230" fill="var(--color-ink)" />
-      <rect x="417" y="768" width="190" height="30" rx="15" fill="var(--color-sheet)" opacity="0.24" />
-      <rect x="162" y="262" width="700" height="452" rx="92" fill="var(--color-sheet)" />
-      {ARCS.map((a) => (
-        <path
-          key={a.d}
-          d={a.d}
-          fill="none"
-          stroke="var(--color-ink)"
-          strokeOpacity={a.o}
-          strokeWidth="36"
-          strokeLinecap="round"
+    <span className={cn("relative inline-flex size-6 shrink-0", className)}>
+      <svg viewBox="0 0 24 24" aria-hidden className="size-full">
+        <rect width="24" height="24" rx="5.4" fill="var(--color-brand)" />
+        <g transform="translate(3.6 3.6) scale(0.7)" fill="none" stroke="#fff" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M10 17.5H5.5A3.5 3.5 0 0 1 2 14V6.5A3.5 3.5 0 0 1 5.5 3h13A3.5 3.5 0 0 1 22 6.5V11" strokeWidth="2.4" />
+          <path d="M13 9.6v11.2l2.9-2.7 2 4.3 2.2-1-2-4.3h4.1Z" fill="#fff" strokeWidth="1.2" />
+        </g>
+      </svg>
+      {live ? (
+        <span
+          aria-hidden
+          data-on="true"
+          className="live-dot absolute -top-0.5 -right-0.5 !size-2.5 ring-2 ring-sheet"
         />
-      ))}
-      <circle
-        cx="512"
-        cy="488"
-        r="58"
-        fill="var(--color-live)"
-        style={live ? { animation: "live-breathe 1.8s ease-in-out infinite" } : undefined}
-      />
-    </svg>
+      ) : null}
+    </span>
   );
 }
 
@@ -45,7 +31,7 @@ export function Logo({ className, live = false }: { className?: string; live?: b
   return (
     <span className={cn("inline-flex items-center gap-2", className)}>
       <LogoMark live={live} />
-      <span className="text-[0.9375rem] font-semibold tracking-[-0.025em] text-ink">MyScreen</span>
+      <span className="text-[0.9375rem] font-bold tracking-[-0.01em] text-ink">MyScreen</span>
     </span>
   );
 }

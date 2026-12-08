@@ -5,10 +5,9 @@ import { Choice } from "./Cell";
 /* ---------------------------------------------------------------------------
    Ações
 
-   Um botão é tinta sobre a superfície: o primário é a tinta cheia (quase preto
-   no claro, quase branco no escuro), o secundário é a superfície com anel de
-   1px, o discreto não tem fundo até o hover. "live" é só para começar/parar
-   uma transmissão; "danger", para sair e apagar.
+   O primário é o violeta da marca; o secundário é o cinza chapado do Discord;
+   o discreto não tem fundo até o hover. "live" é só para começar/parar uma
+   transmissão; "danger", para sair e apagar.
    ------------------------------------------------------------------------ */
 
 export type ButtonTone = "primary" | "secondary" | "quiet" | "danger" | "live";
@@ -16,9 +15,8 @@ export type ButtonSize = "sm" | "md" | "lg";
 
 const TONE: Record<ButtonTone, string> = {
   primary: "bg-signal text-on-signal hover:bg-signal-2 active:bg-signal-2",
-  secondary:
-    "bg-sheet text-ink shadow-[inset_0_0_0_1px_var(--color-rule-2)] hover:bg-band hover:shadow-[inset_0_0_0_1px_var(--color-rule-3)] active:bg-band-2",
-  quiet: "bg-transparent text-ink-2 hover:bg-band-2 hover:text-ink",
+  secondary: "bg-rule-2 text-ink hover:bg-rule-3 active:bg-rule-3",
+  quiet: "bg-transparent text-ink-2 hover:bg-band hover:text-ink",
   danger:
     "bg-sheet text-alert shadow-[inset_0_0_0_1px_var(--color-alert-line)] hover:bg-alert-wash active:bg-alert-wash-2",
   live: "bg-live text-on-live hover:bg-live-2 active:bg-live-2",
@@ -31,7 +29,7 @@ const SIZE: Record<ButtonSize, string> = {
 };
 
 const BASE =
-  "inline-flex select-none items-center justify-center whitespace-nowrap font-medium tracking-[-0.01em] transition-[background-color,box-shadow,color,transform] duration-150 ease-out active:translate-y-px [border-radius:var(--radius-cell)] disabled:pointer-events-none disabled:opacity-45";
+  "inline-flex select-none items-center justify-center whitespace-nowrap font-semibold tracking-[-0.005em] transition-[background-color,box-shadow,color,transform] duration-150 ease-out active:translate-y-px [border-radius:var(--radius-cell)] disabled:pointer-events-none disabled:opacity-45";
 
 /** As classes do botão, para links e rótulos que precisam parecer um. */
 export function buttonClass(tone: ButtonTone = "secondary", size: ButtonSize = "md", className?: string): string {
@@ -79,7 +77,7 @@ export function IconButton({
       aria-label={label}
       title={label}
       className={cn(
-        "inline-flex shrink-0 items-center justify-center text-ink-2 transition-colors duration-150 hover:bg-band-2 hover:text-ink disabled:pointer-events-none disabled:opacity-45 [border-radius:var(--radius-cell)]",
+        "inline-flex shrink-0 items-center justify-center text-ink-2 transition-colors duration-150 hover:bg-band hover:text-ink disabled:pointer-events-none disabled:opacity-45 [border-radius:var(--radius-cell)]",
         size === "sm" ? "size-8" : "size-9",
         active && "bg-signal-wash text-ink",
         className,

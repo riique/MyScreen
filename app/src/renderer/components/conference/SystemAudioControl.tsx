@@ -62,15 +62,13 @@ export function SystemAudioControl({
         aria-label={`${label}: ajustes`}
         title={label}
         className={cn(
-          "flex h-11 items-center gap-2 rounded-full border px-3.5 transition-colors",
-          paused
-            ? "border-alert-line bg-alert-wash text-alert hover:bg-alert-wash-2"
-            : "border-rule-2 bg-sheet text-ink hover:border-rule-3 hover:bg-band",
+          "flex h-10 items-center gap-1.5 rounded-lg px-2.5 transition-colors",
+          paused ? "bg-[#3a1d22] text-[#f23f43] hover:bg-[#4a2229]" : "text-[#4ade95] hover:bg-[#2e3035]",
         )}
       >
         {paused ? <VolumeX size={18} strokeWidth={1.75} aria-hidden /> : <Volume2 size={18} strokeWidth={1.75} aria-hidden />}
-        <span aria-hidden className="h-1.5 w-10 overflow-hidden rounded-full bg-band-2">
-          <span className="block h-full bg-signal transition-[width] duration-100" style={{ width: paused ? 0 : meter }} />
+        <span aria-hidden className="h-1.5 w-8 overflow-hidden rounded-full bg-[#2e3035]">
+          <span className="block h-full bg-[#4ade95] transition-[width] duration-100" style={{ width: paused ? 0 : meter }} />
         </span>
       </button>
 
@@ -78,7 +76,7 @@ export function SystemAudioControl({
         <div
           role="dialog"
           aria-label="Som do PC"
-          className="absolute bottom-full left-1/2 z-30 mb-3 w-[20rem] -translate-x-1/2 border border-rule-2 bg-sheet shadow-overlay [border-radius:var(--radius-sheet)]"
+          className="absolute bottom-full left-1/2 z-30 mb-4 w-[20rem] -translate-x-1/2 bg-sheet shadow-overlay [border-radius:var(--radius-cell)]"
         >
           <div className="flex items-center justify-between gap-3 border-b border-rule px-4 py-3">
             <span className="text-[0.875rem] font-semibold text-ink">Som do PC</span>

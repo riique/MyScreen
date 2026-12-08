@@ -1,26 +1,26 @@
-
 import {
+  Activity,
   Circle,
   Maximize,
   Mic,
   MicOff,
   Minimize,
   MonitorUp,
-  MonitorX,
+  MoreHorizontal,
   PhoneOff,
-  Settings2,
+  Settings,
   Video,
   VideoOff,
 } from "lucide-react";
-import type { ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
 
 /**
- * A doca da chamada: uma fila só, centrada, com o que a pessoa toca de olho no
- * vídeo. Microfone e câmera desligados ficam marcados em alerta — é o estado
- * que mais causa "você está mudo" numa chamada, então ele precisa ser visto de
- * relance. Compartilhar a tela é ir "no ar": a tecla ganha o vermelho cheio da
- * marca, a única vez que ele ocupa uma superfície inteira.
+ * Os controles da chamada, no jeito do Discord: grupos chapados sobre o vídeo
+ * (sempre escuros, porque a chamada é sempre preta), e o sair em vermelho
+ * separado. Microfone e câmera desligados ficam em vermelho; compartilhar a
+ * tela vira "No ar". Tela cheia, estatísticas e as configurações de voz e
+ * vídeo moram no "···".
  *
  * O estado nunca é só cor: o ícone troca (mic riscado, câmera riscada) e o
  * rótulo acessível diz o que o clique faz.
@@ -39,6 +39,8 @@ export interface MediaControlsProps {
   onRecord: () => void;
   onToggleFullscreen: () => void;
   onOpenSettings: () => void;
+  /** Abre o painel de estatísticas do que está em destaque. */
+  onStats?: () => void;
   onLeave: () => void;
   /** Controles extras depois do gravar (áudios, som do PC quando no ar). */
   extra?: ReactNode;
@@ -59,96 +61,89 @@ export function MediaControls({
   onRecord,
   onToggleFullscreen,
   onOpenSettings,
+  onStats,
   onLeave,
   extra,
   shareExtra,
 }: MediaControlsProps) {
   return (
-    <div className="flex items-center justify-center gap-1.5 sm:gap-2.5">
-      <DockButton
-        tone={isMicOn ? "idle" : "off"}
-        onClick={onToggleMic}
-        pressed={isMicOn}
-        label={isMicOn ? "Silenciar microfone" : "Ativar microfone"}
-      >
-        {isMicOn ? <Mic {...ICON} /> : <MicOff {...ICON} />}
-      </DockButton>
-
-      <DockButton
-        tone={isCamOn ? "idle" : "off"}
-        onClick={onToggleCam}
-        pressed={isCamOn}
-        label={isCamOn ? "Desligar câmera" : "Ligar câmera"}
-      >
-        {isCamOn ? <Video {...ICON} /> : <VideoOff {...ICON} />}
-      </DockButton>
-
-      <DockButton
-        tone={isScreenSharing ? "live" : "idle"}
-        onClick={onToggleScreenShare}
-        pressed={isScreenSharing}
-        label={isScreenSharing ? "Parar de compartilhar a tela" : "Compartilhar tela"}
-        wide
-      >
-        {isScreenSharing ? <MonitorX {...ICON} /> : <MonitorUp {...ICON} />}
-        <span className="hidden sm:inline">{isScreenSharing ? "No ar · Parar" : "Compartilhar"}</span>
-      </DockButton>
-
-      {shareExtra}
-
-      <DockButton
-        tone={recordingCount > 0 ? "rec" : "idle"}
-        onClick={onRecord}
-        pressed={recordingCount > 0}
-        label={recordingCount > 0 ? "Gravações em andamento" : "Gravar câmera e tela"}
-        wide
-      >
-        <Circle
-          {...ICON}
-          size={14}
-          strokeWidth={0}
-          fill="currentColor"
-          className="text-live"
-          style={recordingCount > 0 ? { animation: "live-breathe 1.8s ease-in-out infinite" } : undefined}
-        />
-        <span className="hidden sm:inline">
-          {recordingCount > 0 ? `Gravando${recordingCount > 1 ? ` ${recordingCount}` : ""}` : "Gravar"}
-        </span>
-      </DockButton>
-
-      {extra}
-
-      <span aria-hidden className="mx-1 hidden h-6 w-px bg-rule sm:block" />
-
-      {canFullscreen ? (
+    <div className="flex flex-wrap items-center justify-center gap-2.5">
+      <Group>
         <DockButton
-          tone="idle"
-          onClick={onToggleFullscreen}
-          label={isFullscreen ? "Sair da tela cheia" : "Tela cheia"}
+          tone={isMicOn ? "idle" : "off"}
+          onClick={onToggleMic}
+          pressed={isMicOn}
+          label={isMicOn ? "Silenciar microfone" : "Ativar microfone"}
         >
-          {isFullscreen ? <Minimize {...ICON} /> : <Maximize {...ICON} />}
+          {isMicOn ? <Mic {...ICON} /> : <MicOff {...ICON} />}
         </DockButton>
-      ) : null}
+        <DockButton
+          tone={isCamOn ? "idle" : "off"}
+          onClick={onToggleCam}
+          pressed={isCamOn}
+          label={isCamOn ? "Desligar câmera" : "Ligar câmera"}
+        >
+          {isCamOn ? <Video {...ICON} /> : <VideoOff {...ICON} />}
+        </DockButton>
+      </Group>
 
-      <DockButton tone="idle" onClick={onOpenSettings} label="Configurações de mídia">
-        <Settings2 {...ICON} />
-      </DockButton>
+      <Group>
+        <DockButton
+          tone={isScreenSharing ? "live" : "idle"}
+          onClick={onToggleScreenShare}
+          pressed={isScreenSharing}
+          label={isScreenSharing ? "Sua tela está no ar. Parar de compartilhar" : "Compartilhar tela"}
+          wide
+        >
+          <MonitorUp {...ICON} />
+          {isScreenSharing ? <span>No ar</span> : null}
+        </DockButton>
+        {shareExtra}
+        {extra}
+        <DockButton
+          tone={recordingCount > 0 ? "rec" : "idle"}
+          onClick={onRecord}
+          pressed={recordingCount > 0}
+          label={recordingCount > 0 ? "Gravações em andamento" : "Gravar câmera e tela"}
+          wide={recordingCount > 0}
+        >
+          <Circle
+            {...ICON}
+            size={16}
+            strokeWidth={2}
+            fill={recordingCount > 0 ? "currentColor" : "none"}
+            style={recordingCount > 0 ? { animation: "live-breathe 1.8s ease-in-out infinite" } : undefined}
+          />
+          {recordingCount > 0 ? <span>Gravando{recordingCount > 1 ? ` ${recordingCount}` : ""}</span> : null}
+        </DockButton>
+        <MoreMenu
+          canFullscreen={canFullscreen}
+          isFullscreen={isFullscreen}
+          onToggleFullscreen={onToggleFullscreen}
+          onOpenSettings={onOpenSettings}
+          onStats={onStats}
+        />
+      </Group>
 
       <button
         type="button"
         onClick={onLeave}
         aria-label="Sair da reunião"
         title="Sair da reunião"
-        className="flex h-11 items-center gap-2 rounded-full bg-alert px-4 text-[0.8125rem] font-medium text-sheet transition-[filter,transform] duration-150 hover:brightness-110 active:scale-[0.97] sm:ml-1 sm:px-5"
+        className="flex h-12 w-14 items-center justify-center rounded-[10px] bg-[#da373c] text-white transition-colors duration-150 hover:bg-[#a12828]"
       >
-        <PhoneOff {...ICON} />
-        <span className="hidden sm:inline">Sair</span>
+        <PhoneOff size={22} strokeWidth={1.75} aria-hidden />
       </button>
     </div>
   );
 }
 
-const ICON = { size: 18, strokeWidth: 1.75, "aria-hidden": true } as const;
+const ICON = { size: 20, strokeWidth: 1.75, "aria-hidden": true } as const;
+
+/** Um grupo de botões: a pílula escura onde eles moram. */
+function Group({ children }: { children: ReactNode }) {
+  return <div className="flex items-center gap-0.5 rounded-[10px] bg-[#1e1f22] p-1">{children}</div>;
+}
 
 function DockButton({
   children,
@@ -173,16 +168,94 @@ function DockButton({
       aria-pressed={pressed}
       title={label}
       className={cn(
-        "flex h-11 items-center justify-center gap-2 rounded-full text-[0.8125rem] font-medium transition-[background-color,box-shadow,color,transform] duration-150 active:scale-[0.96]",
-        wide ? "min-w-11 px-3.5 sm:px-4" : "w-11",
-        tone === "idle" && "bg-band-2 text-ink hover:bg-signal-wash-2",
-        tone === "off" &&
-          "bg-alert-wash text-alert shadow-[inset_0_0_0_1px_var(--color-alert-line)] hover:bg-alert-wash-2",
-        tone === "live" && "bg-live text-on-live hover:bg-live-2",
-        tone === "rec" && "bg-live-wash text-live shadow-[inset_0_0_0_1px_var(--color-live-line)]",
+        "flex h-10 items-center justify-center gap-1.5 rounded-lg text-[0.8125rem] font-semibold transition-colors duration-150",
+        wide ? "px-2.5" : "w-10",
+        tone === "idle" && "text-[#dbdee1] hover:bg-[#2e3035] hover:text-white",
+        tone === "off" && "bg-[#3a1d22] text-[#f23f43] hover:bg-[#4a2229]",
+        tone === "live" && "bg-[#3a1d22] text-[#ff8a90] hover:bg-[#4a2229]",
+        tone === "rec" && "bg-[#3a1d22] text-[#f23f43]",
       )}
     >
       {children}
     </button>
+  );
+}
+
+/** "···": tela cheia, estatísticas e as configurações de voz e vídeo. */
+function MoreMenu({
+  canFullscreen,
+  isFullscreen,
+  onToggleFullscreen,
+  onOpenSettings,
+  onStats,
+}: {
+  canFullscreen: boolean;
+  isFullscreen: boolean;
+  onToggleFullscreen: () => void;
+  onOpenSettings: () => void;
+  onStats?: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    ref.current?.querySelector<HTMLButtonElement>("[role=menuitem]")?.focus();
+    const onPointer = (event: PointerEvent) => {
+      if (!ref.current?.contains(event.target as Node)) setOpen(false);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("pointerdown", onPointer, true);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onPointer, true);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
+  type MoreItem = { label: string; icon: ReactNode; run: () => void };
+  const items = ([
+    onStats ? { label: "Estatísticas do destaque", icon: <Activity size={16} strokeWidth={1.75} aria-hidden />, run: onStats } : null,
+    canFullscreen
+      ? {
+          label: isFullscreen ? "Sair da tela cheia" : "Chamada em tela cheia",
+          icon: isFullscreen ? <Minimize size={16} strokeWidth={1.75} aria-hidden /> : <Maximize size={16} strokeWidth={1.75} aria-hidden />,
+          run: onToggleFullscreen,
+        }
+      : null,
+    { label: "Configurações de voz e vídeo", icon: <Settings size={16} strokeWidth={1.75} aria-hidden />, run: onOpenSettings },
+  ] as (MoreItem | null)[]).filter((i): i is MoreItem => i !== null);
+
+  return (
+    <div ref={ref} className="relative">
+      <DockButton tone="idle" onClick={() => setOpen((o) => !o)} pressed={open} label="Mais opções">
+        <MoreHorizontal {...ICON} />
+      </DockButton>
+      {open ? (
+        <div
+          role="menu"
+          aria-label="Mais opções"
+          className="absolute right-0 bottom-[calc(100%+0.75rem)] z-30 flex w-60 flex-col rounded-lg bg-[#111214] p-1.5 shadow-[0_12px_32px_rgb(0_0_0/0.6)]"
+        >
+          {items.map((item) => (
+            <button
+              key={item.label}
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setOpen(false);
+                item.run();
+              }}
+              className="flex h-8 items-center gap-2.5 rounded px-2 text-left text-[0.8125rem] font-medium text-[#dbdee1] transition-colors hover:bg-[#5b4bea] hover:text-white focus-visible:bg-[#5b4bea] focus-visible:text-white focus:outline-none"
+            >
+              {item.icon}
+              {item.label}
+            </button>
+          ))}
+        </div>
+      ) : null}
+    </div>
   );
 }

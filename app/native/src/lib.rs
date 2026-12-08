@@ -348,19 +348,21 @@ pub fn stop_keyboard_hook() {
     input::hook::stop();
 }
 
-type PingFn = ThreadsafeFunction<(), (), (), Status, false, false, 16>;
+type PointFn = ThreadsafeFunction<Vec<i32>, (), Vec<i32>, Status, false, false, 64>;
 
-/// Liga o vigia do mouse físico do lado controlado. `onLocal` é chamado (no
-/// máximo a cada 100 ms) enquanto a pessoa mexe no mouse de verdade.
+/// Liga o vigia do mouse físico do lado controlado. `onLocal` recebe
+/// `[x, y, tipo]` (pixels físicos; tipo 0 = movimento, no máximo a cada
+/// 33 ms; 1 = botão apertado; 2 = botão solto ou roda) enquanto a pessoa mexe
+/// no mouse de verdade.
 #[napi]
-pub fn start_mouse_watch(on_local: Function<(), ()>) -> Result<()> {
-    let tsfn: PingFn = on_local
-        .build_threadsafe_function::<()>()
+pub fn start_mouse_watch(on_local: Function<Vec<i32>, ()>) -> Result<()> {
+    let tsfn: PointFn = on_local
+        .build_threadsafe_function::<Vec<i32>>()
         .callee_handled::<false>()
-        .max_queue_size::<16>()
+        .max_queue_size::<64>()
         .build()?;
-    input::mousewatch::start(Box::new(move || {
-        let _ = tsfn.call((), ThreadsafeFunctionCallMode::NonBlocking);
+    input::mousewatch::start(Box::new(move |x, y, kind| {
+        let _ = tsfn.call(vec![x, y, kind as i32], ThreadsafeFunctionCallMode::NonBlocking);
     }))
     .map_err(Error::from_reason)
 }

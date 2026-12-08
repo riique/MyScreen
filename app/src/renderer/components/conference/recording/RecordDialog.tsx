@@ -130,7 +130,7 @@ export function RecordDialog({
         role="dialog"
         aria-modal="true"
         aria-labelledby="record-dialog-title"
-        className="flex max-h-[92vh] w-full max-w-[34rem] flex-col overflow-hidden border border-rule-2 bg-sheet shadow-overlay outline-none [border-radius:var(--radius-sheet)]"
+        className="flex max-h-[92vh] w-full max-w-[34rem] flex-col overflow-hidden bg-paper shadow-overlay outline-none [border-radius:var(--radius-sheet)]"
       >
         <div className="flex items-start justify-between gap-6 px-6 pt-5 pb-3">
           <div className="min-w-0">
@@ -234,7 +234,7 @@ export function RecordDialog({
           </div>
         </fieldset>
 
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-rule px-6 py-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 bg-sheet px-6 py-4">
           <button
             type="button"
             onClick={() => onReveal(lastFile)}
@@ -258,7 +258,7 @@ export function RecordDialog({
               type="button"
               disabled={pickable.length === 0}
               onClick={start}
-              className="inline-flex items-center justify-center gap-2 border border-[#b42318] bg-[#b42318] px-5 py-2.5 text-[0.875rem] font-semibold text-white transition-colors hover:bg-[#912018] disabled:cursor-not-allowed disabled:opacity-50 [border-radius:var(--radius-sheet)]"
+              className="inline-flex items-center justify-center gap-2 bg-[#da373c] px-5 py-2.5 text-[0.875rem] font-semibold text-white transition-colors hover:bg-[#a12828] disabled:cursor-not-allowed disabled:opacity-50 [border-radius:var(--radius-sheet)]"
             >
               <Circle size={14} strokeWidth={0} fill="currentColor" aria-hidden />
               {pickable.length > 1 ? `Gravar ${pickable.length}` : "Gravar"}

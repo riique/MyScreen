@@ -19,14 +19,15 @@ import { hwndOf, pinNative, unpinNative } from "./topmost";
 /** Altura da barra superior (e dos botões de janela sobrepostos). */
 export const TITLE_BAR_HEIGHT = 48;
 
+/** `bar` é a faixa da barra de título (o `band-2` do tema), `paper` o chão. */
 const COLORS = {
-  light: { sheet: "#ffffff", ink: "#0f111a", paper: "#f4f5f7" },
-  dark: { sheet: "#12141b", ink: "#eceef4", paper: "#0a0b10" },
+  light: { bar: "#ebedef", ink: "#060607", paper: "#ffffff" },
+  dark: { bar: "#1e1f22", ink: "#f2f3f5", paper: "#313338" },
 } as const;
 
 let mainWindow: BrowserWindow | null = null;
-// O padrão é claro; o renderer corrige na carga se a pessoa escolheu outro.
-let effectiveTheme: "light" | "dark" = "light";
+// O padrão é escuro; o renderer corrige na carga se a pessoa escolheu outro.
+let effectiveTheme: "light" | "dark" = "dark";
 
 export function pageUrl(): string {
   if (DEV_SERVER_URL) return `${DEV_SERVER_URL.replace(/\/$/, "")}/`;
@@ -65,7 +66,7 @@ export function createMainWindow(): BrowserWindow {
     icon: appImage(256),
     backgroundColor: c.paper,
     titleBarStyle: "hidden",
-    titleBarOverlay: { color: c.sheet, symbolColor: c.ink, height: TITLE_BAR_HEIGHT },
+    titleBarOverlay: { color: c.bar, symbolColor: c.ink, height: TITLE_BAR_HEIGHT },
     webPreferences: secureWebPreferences({
       // A 60 FPS mesmo minimizado: sem isto o Chromium segura timers e
       // quadros da janela escondida e quem assiste vê a tela engasgar.
@@ -90,14 +91,14 @@ export function showMainWindow(): void {
   win.focus();
 }
 
-/** A barra de título nativa acompanha as cores da folha. */
+/** A barra de título nativa acompanha as cores do tema. */
 export function applyTheme(theme: "light" | "dark", preference: "light" | "dark" | "system"): void {
   effectiveTheme = theme;
   nativeTheme.themeSource = preference;
   const c = COLORS[theme];
   const win = getMainWindow();
   if (win) {
-    win.setTitleBarOverlay({ color: c.sheet, symbolColor: c.ink, height: TITLE_BAR_HEIGHT });
+    win.setTitleBarOverlay({ color: c.bar, symbolColor: c.ink, height: TITLE_BAR_HEIGHT });
     win.setBackgroundColor(c.paper);
   }
 }

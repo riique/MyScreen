@@ -61,21 +61,20 @@ export function ShareScreensControl({
         aria-expanded={open}
         aria-label="Trocar a tela no ar"
         title="Trocar a tela no ar"
-        className="flex h-11 items-center gap-2 rounded-full border border-rule-2 bg-sheet px-3.5 text-[0.8125rem] font-medium text-ink transition-colors hover:border-rule-3 hover:bg-band"
+        className="flex h-10 items-center gap-1.5 rounded-lg px-2.5 text-[0.8125rem] font-semibold text-[#dbdee1] transition-colors hover:bg-[#2e3035] hover:text-white"
       >
         {busy ? (
           <LoaderCircle size={18} strokeWidth={1.75} aria-hidden className="animate-spin" />
         ) : (
           <Monitor size={18} strokeWidth={1.75} aria-hidden />
         )}
-        <span className="hidden sm:inline">Telas</span>
       </button>
 
       {open ? (
         <div
           role="dialog"
           aria-label="Telas"
-          className="absolute bottom-full left-1/2 z-30 mb-3 w-[22rem] -translate-x-1/2 border border-rule-2 bg-sheet shadow-overlay [border-radius:var(--radius-sheet)]"
+          className="absolute bottom-full left-1/2 z-30 mb-4 w-[22rem] -translate-x-1/2 bg-sheet shadow-overlay [border-radius:var(--radius-cell)]"
         >
           <div className="border-b border-rule px-4 py-3">
             <p className="text-[0.875rem] font-semibold text-ink">Trocar a tela no ar</p>
@@ -101,7 +100,7 @@ export function ShareScreensControl({
                       onClick={() => onSwitch(key)}
                       className={cn(
                         "flex h-9 min-w-0 flex-1 items-center gap-2 px-2 text-left text-[0.8125rem] transition-colors [border-radius:var(--radius-cell)]",
-                        live ? "bg-signal-wash text-signal" : "text-ink hover:bg-band disabled:opacity-60",
+                        live ? "bg-signal-wash text-ink" : "text-ink hover:bg-band disabled:opacity-60",
                       )}
                     >
                       <Monitor size={15} strokeWidth={1.75} aria-hidden className="shrink-0" />

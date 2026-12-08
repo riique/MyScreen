@@ -76,21 +76,18 @@ export function SoundboardControl({ board }: { board: SoundboardState }) {
         aria-label={`${label}: escolher`}
         title={label}
         className={cn(
-          "flex h-11 min-w-11 items-center justify-center gap-2 rounded-full border px-3.5 transition-[background-color,border-color,color,transform] duration-150 active:scale-[0.96] sm:px-4",
-          busy
-            ? "border-signal bg-signal text-on-signal hover:border-signal-2 hover:bg-signal-2"
-            : "border-rule-2 bg-sheet text-ink hover:border-rule-3 hover:bg-band",
+          "flex h-10 min-w-10 items-center justify-center gap-1.5 rounded-lg px-2.5 transition-colors duration-150",
+          busy ? "bg-[#5b4bea] text-white hover:bg-[#4c3dd6]" : "text-[#dbdee1] hover:bg-[#2e3035] hover:text-white",
         )}
       >
         <Music size={18} strokeWidth={1.75} aria-hidden className={cn(playingId && "animate-pulse")} />
-        <span className="hidden text-[0.8125rem] font-semibold sm:inline">Áudios</span>
       </button>
 
       {open ? (
         <div
           role="dialog"
           aria-label="Áudios"
-          className="absolute bottom-full left-1/2 z-30 mb-3 flex max-h-[60vh] w-[20rem] -translate-x-1/2 flex-col border border-rule-2 bg-sheet shadow-overlay [border-radius:var(--radius-sheet)]"
+          className="absolute bottom-full left-1/2 z-30 mb-4 flex max-h-[60vh] w-[20rem] -translate-x-1/2 flex-col bg-sheet shadow-overlay [border-radius:var(--radius-cell)]"
         >
           <div className="flex items-center gap-2 border-b border-rule px-4 py-3">
             <div className="min-w-0">

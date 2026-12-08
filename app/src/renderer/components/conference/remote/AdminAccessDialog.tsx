@@ -63,7 +63,7 @@ export function AdminAccessDialog({
         role="dialog"
         aria-modal="true"
         aria-labelledby="rc-admin-access-title"
-        className="w-full max-w-[28rem] border border-rule-2 bg-sheet shadow-overlay [border-radius:var(--radius-sheet)]"
+        className="w-full max-w-[28rem] bg-paper shadow-overlay [border-radius:var(--radius-sheet)]"
       >
         <div className="flex items-start gap-3 border-b border-rule px-6 py-4">
           <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center border border-rule-2 bg-band text-ink [border-radius:var(--radius-cell)]">
@@ -136,14 +136,14 @@ export function AdminAccessDialog({
           <button
             type="button"
             onClick={onCancel}
-            className="border border-rule-2 bg-sheet px-4 py-2 text-[0.8125rem] font-semibold text-ink transition-colors hover:border-rule-3 hover:bg-band [border-radius:var(--radius-cell)]"
+            className="bg-rule-2 px-4 py-2 text-[0.8125rem] font-semibold text-ink transition-colors hover:bg-rule-3 [border-radius:var(--radius-cell)]"
           >
             Cancelar
           </button>
           <button
             type="submit"
             disabled={!password || busy}
-            className="border border-signal bg-signal px-4 py-2 text-[0.8125rem] font-semibold text-on-signal transition-colors hover:bg-signal-2 disabled:opacity-45 [border-radius:var(--radius-cell)]"
+            className="bg-signal px-4 py-2 text-[0.8125rem] font-semibold text-on-signal transition-colors hover:bg-signal-2 disabled:opacity-45 [border-radius:var(--radius-cell)]"
           >
             {busy ? "Verificando…" : "Assumir controle"}
           </button>
