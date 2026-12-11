@@ -3,7 +3,7 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react"
 import { AppBar } from "@/components/AppBar";
 import { GreenRoom, type GreenRoomJoinConfig } from "@/components/conference/GreenRoom";
 import { Sheet } from "@/components/sheet";
-import { readMediaPrefs, readNickname, rememberRoom, writeNickname } from "@/lib/storage";
+import { readMediaPrefs, readNickname, rememberRoom, resetCallVolumes, writeNickname } from "@/lib/storage";
 import { readRoomIdentity, writeRoomIdentity } from "@/lib/roomIdentity";
 import type { MediaPrefs } from "@shared/media";
 import { fallbackRoomTitle } from "@shared/room";
@@ -50,6 +50,9 @@ export function RoomScreen({ roomId, onLeave }: { roomId: string; onLeave: () =>
   const [generation, setGeneration] = useState(0);
   const sessionRef = useRef<Session | null>(null);
   sessionRef.current = session;
+
+  // Aqui, e não na sala: "Reconectar" remonta a sala, mas é a mesma chamada.
+  useEffect(() => resetCallVolumes, []);
 
   useEffect(() => {
     let alive = true;

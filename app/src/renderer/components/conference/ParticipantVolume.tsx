@@ -1,6 +1,6 @@
 import { Track, TrackEvent, type RemoteParticipant, type RemoteTrack } from "livekit-client";
 import { Volume1, Volume2, VolumeX } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
   MAX_VOICE_VOLUME,
   readScreenVolume,
@@ -36,7 +36,7 @@ const VOLUME_EVENT = "myscreen:volume-changed";
 type VolumeDetail = { kind: VolumeKind; key: string; volume: number };
 
 /**
- * Aplica à faixa que acabou de chegar o volume guardado para quem fala ou
+ * Aplica à faixa que acabou de chegar o volume escolhido para quem fala ou
  * compartilha. Toda vez que o microfone ou a tela para e volta é uma faixa
  * nova, que nasce em 100%: sem isto o controle mostrava o valor salvo e tocava
  * no máximo. O SDK só reaplica o volume no `attach` quando ele não é zero, e o
@@ -58,10 +58,38 @@ export function applySavedVolume(track: RemoteTrack, source: Track.Source, parti
   });
 }
 
+function subscribeVolumes(onChange: () => void) {
+  window.addEventListener(VOLUME_EVENT, onChange);
+  return () => window.removeEventListener(VOLUME_EVENT, onChange);
+}
+
 /**
- * Volume de uma pessoa, só para quem ouve: mudo e um controle deslizante. Fica
- * guardado por pessoa (pelo nome) e vale nesta e nas próximas reuniões. A voz
- * vai até 200%, para quem fala baixo; o som da tela, até 100%.
+ * Aviso no quadro quando o volume dessa pessoa não é 100%: sem ele, uma voz
+ * baixa por escolha parecia defeito da chamada.
+ */
+export function VolumeBadge({ participant, kind, size = 13 }: { participant: RemoteParticipant; kind: VolumeKind; size?: number }) {
+  const { read, what } = KINDS[kind];
+  const key = screenVolumeKey(participant);
+  const volume = useSyncExternalStore(subscribeVolumes, () => read(key));
+  if (volume === 1) return null;
+  const Icon = volume === 0 ? VolumeX : volume < 1 ? Volume1 : Volume2;
+  const percent = `${Math.round(volume * 100)}%`;
+  return (
+    <span className="inline-flex shrink-0 items-center gap-1 text-[0.6875rem] tabular-nums text-white/80">
+      <Icon size={size} strokeWidth={2} aria-hidden />
+      <span aria-hidden>{percent}</span>
+      <span className="sr-only">
+        , {what} em {percent} para você
+      </span>
+    </span>
+  );
+}
+
+/**
+ * Volume de uma pessoa, só para quem ouve: mudo e um controle deslizante, por
+ * pessoa (pelo nome). A voz vai até 200%, para quem fala baixo: acima de 100%
+ * fica guardada para as próximas reuniões; abaixo, vale só nesta chamada. O
+ * som da tela vai até 100% e fica sempre guardado.
  */
 export function ParticipantVolume({
   participant,

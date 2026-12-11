@@ -145,6 +145,17 @@ function writeVolume(store: string, max: number, key: string, volume: number): v
   }
 }
 
+function forgetVolume(store: string, max: number, key: string): void {
+  try {
+    const all = readVolumes(store, max);
+    if (!(key in all)) return;
+    delete all[key];
+    localStorage.setItem(store, JSON.stringify(all));
+  } catch {
+    // Sem storage não há o que esquecer.
+  }
+}
+
 /** Volume guardado para o som da tela dessa pessoa; sem um, 100%. */
 export function readScreenVolume(key: string): number {
   const own = readVolumes(SCREEN_VOLUMES_KEY, 1)[key];
@@ -155,12 +166,37 @@ export function writeScreenVolume(key: string, volume: number): void {
   writeVolume(SCREEN_VOLUMES_KEY, 1, key, volume);
 }
 
-/** Volume guardado para a voz (microfone) dessa pessoa; sem um, 100%. */
-export function readVoiceVolume(key: string): number {
-  const own = readVolumes(VOICE_VOLUMES_KEY, MAX_VOICE_VOLUME)[key];
-  return validVolume(own, MAX_VOICE_VOLUME) ? own : 1;
+/**
+ * Volumes de voz escolhidos nesta chamada. Abaixar a voz de alguém é coisa do
+ * momento: guardado para sempre, a pessoa entrava baixa em todas as chamadas
+ * seguintes, sem nada na tela dizendo por quê.
+ */
+const callVoiceVolumes = new Map<string, number>();
+
+/** Fim da chamada: quem foi abaixado volta a 100% (ou ao reforço guardado) na próxima. */
+export function resetCallVolumes(): void {
+  callVoiceVolumes.clear();
 }
 
+/**
+ * Volume da voz (microfone) dessa pessoa: o desta chamada; senão, o reforço
+ * guardado (acima de 100%); senão, 100%. Valores abaixo de 100% deixados por
+ * versões antigas são ignorados.
+ */
+export function readVoiceVolume(key: string): number {
+  const now = callVoiceVolumes.get(key);
+  if (now !== undefined) return now;
+  const own = readVolumes(VOICE_VOLUMES_KEY, MAX_VOICE_VOLUME)[key];
+  return validVolume(own, MAX_VOICE_VOLUME) && own > 1 ? own : 1;
+}
+
+/**
+ * Só o reforço (acima de 100%) sobrevive à chamada. Abaixar apaga o reforço,
+ * para a pessoa não voltar estourando; silenciar não, porque é passageiro.
+ */
 export function writeVoiceVolume(key: string, volume: number): void {
-  writeVolume(VOICE_VOLUMES_KEY, MAX_VOICE_VOLUME, key, volume);
+  if (!validVolume(volume, MAX_VOICE_VOLUME)) return;
+  callVoiceVolumes.set(key, volume);
+  if (volume > 1) writeVolume(VOICE_VOLUMES_KEY, MAX_VOICE_VOLUME, key, volume);
+  else if (volume > 0) forgetVolume(VOICE_VOLUMES_KEY, MAX_VOICE_VOLUME, key);
 }

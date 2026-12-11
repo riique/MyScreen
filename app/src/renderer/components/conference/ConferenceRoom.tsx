@@ -42,6 +42,7 @@ import {
   DEFAULT_MEDIA_PREFS,
   RESOLUTION,
   SCREEN_BITRATE,
+  nextAudioOutput,
   screenBitrate,
   type MediaPrefs,
 } from "@shared/media";
@@ -60,7 +61,7 @@ import {
 import { ChatSidebar } from "./ChatSidebar";
 import { useRoomChat } from "./useRoomChat";
 import { MediaControls } from "./MediaControls";
-import { ParticipantVolume, applySavedVolume } from "./ParticipantVolume";
+import { ParticipantVolume, VolumeBadge, applySavedVolume } from "./ParticipantVolume";
 import { SettingsModal, type MediaSettings } from "./SettingsModal";
 import { ShareDialog } from "./ShareDialog";
 import { ShareScreensControl } from "./ShareScreensControl";
@@ -469,6 +470,39 @@ export function ConferenceStage({
   useEffect(() => {
     settingsRef.current = settings;
   }, [settings]);
+
+  /**
+   * Põe a chamada na saída escolhida. O SDK aplica a saída salva ao criar a
+   * Room, antes de existir o AudioContext por onde as vozes saem: sem isto elas
+   * tocam no padrão do Windows até alguém mexer nas configurações. Roda de novo
+   * quando um aparelho entra ou sai do PC.
+   */
+  const syncAudioOutput = useCallback(async () => {
+    try {
+      const context = (room as unknown as { audioContext?: AudioContext & { sinkId?: unknown } }).audioContext;
+      if (!context) return;
+      const outputs = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === "audiooutput");
+      const wanted = settingsRef.current.audioOutputId;
+      const current = typeof context.sinkId === "string" ? context.sinkId : "";
+      const next = nextAudioOutput(
+        wanted,
+        outputs.map((d) => d.deviceId),
+        current,
+      );
+      if (next) await room.switchActiveDevice("audiooutput", next === "wanted" && wanted ? wanted : "default");
+    } catch (error) {
+      console.error("Não foi possível usar a saída de áudio escolhida:", error);
+    }
+  }, [room]);
+
+  useEffect(() => {
+    const sync = () => void syncAudioOutput();
+    if (room.state === ConnectionState.Connected) sync();
+    room.on(RoomEvent.Connected, sync).on(RoomEvent.MediaDevicesChanged, sync);
+    return () => {
+      room.off(RoomEvent.Connected, sync).off(RoomEvent.MediaDevicesChanged, sync);
+    };
+  }, [room, syncAudioOutput]);
 
   /* --- Som do PC (módulo nativo) ---------------------------------------- */
   const systemAudioRef = useRef<SystemAudioHandle | null>(null);
@@ -2537,6 +2571,13 @@ function Tile({
               <MicOff size={isStage ? 15 : 13} strokeWidth={2} aria-hidden className="shrink-0 text-[#f23f43]" />
               <span className="sr-only">, microfone mudo</span>
             </>
+          ) : null}
+          {!participant.isLocal && !isLeft && (!isScreen || participant.getTrackPublication(Track.Source.ScreenShareAudio)) ? (
+            <VolumeBadge
+              participant={participant as RemoteParticipant}
+              kind={isScreen ? "screen" : "voice"}
+              size={isStage ? 15 : 13}
+            />
           ) : null}
         </div>
       ) : null}

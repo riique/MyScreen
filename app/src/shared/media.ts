@@ -106,6 +106,21 @@ export const DEFAULT_MEDIA_PREFS: MediaPrefs = {
   autoGainControl: true,
 };
 
+/**
+ * O que fazer com a saída de áudio da chamada: ir para a escolhida, voltar ao
+ * padrão do sistema (a escolhida saiu do PC com a chamada nela) ou nada.
+ * `current` é o `sinkId` em uso; "" é o padrão do sistema.
+ */
+export function nextAudioOutput(
+  wanted: string | undefined,
+  available: readonly string[],
+  current: string,
+): "wanted" | "default" | null {
+  if (!wanted || wanted === "default") return null;
+  if (available.includes(wanted)) return current === wanted ? null : "wanted";
+  return current === wanted ? "default" : null;
+}
+
 const BOOL_KEYS = ["audioEnabled", "videoEnabled", "echoCancellation", "noiseSuppression", "autoGainControl"] as const;
 const ID_KEYS = ["audioInputId", "videoInputId", "audioOutputId"] as const;
 
