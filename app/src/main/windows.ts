@@ -10,7 +10,7 @@ import {
   type BrowserWindowConstructorOptions,
   type WebContents,
 } from "electron";
-import type { SharingState } from "../shared/ipc";
+import type { SharingState, ThemeBarColors } from "../shared/ipc";
 import { appImage } from "./icons";
 import { APP_ORIGIN, DEV_SERVER_URL, isAppUrl } from "./security";
 import { getSettings } from "./settings";
@@ -28,6 +28,19 @@ const COLORS = {
 let mainWindow: BrowserWindow | null = null;
 // O padrão é escuro; o renderer corrige na carga se a pessoa escolheu outro.
 let effectiveTheme: "light" | "dark" = "dark";
+/** Cores de um tema com pele (cyberpunk, omori...): a barra segue o tema. */
+let skinColors: ThemeBarColors | null = null;
+
+const HEX = /^#[0-9a-f]{6}$/i;
+
+/** Cores da barra vindas do renderer: só hex de 6 dígitos passa. */
+export function parseBarColors(raw: unknown): ThemeBarColors | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const { bar, ink, paper } = raw as Record<string, unknown>;
+  if (typeof bar !== "string" || typeof ink !== "string" || typeof paper !== "string") return null;
+  if (!HEX.test(bar) || !HEX.test(ink) || !HEX.test(paper)) return null;
+  return { bar, ink, paper };
+}
 
 export function pageUrl(): string {
   if (DEV_SERVER_URL) return `${DEV_SERVER_URL.replace(/\/$/, "")}/`;
@@ -55,7 +68,7 @@ export function getMainWindow(): BrowserWindow | null {
 }
 
 export function createMainWindow(): BrowserWindow {
-  const c = COLORS[effectiveTheme];
+  const c = skinColors ?? COLORS[effectiveTheme];
   const win = new BrowserWindow({
     width: 1320,
     height: 840,
@@ -92,10 +105,15 @@ export function showMainWindow(): void {
 }
 
 /** A barra de título nativa acompanha as cores do tema. */
-export function applyTheme(theme: "light" | "dark", preference: "light" | "dark" | "system"): void {
+export function applyTheme(
+  theme: "light" | "dark",
+  preference: "light" | "dark" | "system",
+  colors?: ThemeBarColors | null,
+): void {
   effectiveTheme = theme;
+  skinColors = colors ?? null;
   nativeTheme.themeSource = preference;
-  const c = COLORS[theme];
+  const c = skinColors ?? COLORS[theme];
   const win = getMainWindow();
   if (win) {
     win.setTitleBarOverlay({ color: c.bar, symbolColor: c.ink, height: TITLE_BAR_HEIGHT });

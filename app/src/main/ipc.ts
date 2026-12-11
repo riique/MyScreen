@@ -43,7 +43,7 @@ import {
   createUnattendedCredential,
 } from "../shared/remote/unattendedAuth";
 import { applyAutoDownload, checkForUpdates, configureFeed, downloadUpdate, installUpdate, updateStatus } from "./updater";
-import { applyTheme, getMainWindow, openChatLink, openExternalSafely, setSharing } from "./windows";
+import { applyTheme, getMainWindow, parseBarColors, openChatLink, openExternalSafely, setSharing } from "./windows";
 import { normalizeRoomId } from "../shared/room";
 
 // ---------------------------------------------------------------- permissões
@@ -113,10 +113,10 @@ export function registerIpc(): void {
   // --- app
   handle("app:info", () => ({ version: app.getVersion(), platform: process.platform, isPackaged: app.isPackaged }));
   handle("app:consumePendingRoom", () => consumePendingRoom());
-  on("app:setTheme", (_e, effective, preference) => {
+  on("app:setTheme", (_e, effective, preference, colors) => {
     const eff = effective === "dark" ? "dark" : "light";
     const pref: ThemePreference = preference === "dark" || preference === "light" ? preference : "system";
-    applyTheme(eff, pref);
+    applyTheme(eff, pref, parseBarColors(colors));
   });
   on("app:openPrivacy", (_e, kind) => {
     openExternalSafely(kind === "microphone" ? "ms-settings:privacy-microphone" : "ms-settings:privacy-webcam");

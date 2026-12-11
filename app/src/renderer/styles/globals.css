@@ -290,3 +290,207 @@ body,
     }
   }
 }
+
+/* ============================================================================
+   Peles (temas além de claro/escuro)
+
+   As cores vêm de lib/themes.ts, escritas como variáveis no :root. Aqui fica
+   o que não é cor: fundo da janela, forma, sombra, tipografia e brilho. O
+   fundo animado (<ThemeBackdrop>) mora atrás do corpo, em z-index -1; por
+   isso o corpo fica transparente e o chão das telas (`.app-floor`) levemente
+   translúcido. Cartões, menus e diálogos continuam opacos.
+   ========================================================================== */
+:root[data-skin] {
+  background: var(--skin-backdrop);
+  background-attachment: fixed;
+}
+
+:root[data-skin] body {
+  background-color: transparent;
+}
+
+:root[data-skin] .app-floor {
+  background-color: color-mix(in srgb, var(--skin-floor) 22%, transparent);
+}
+
+:root[data-skin] :is(h1, h2, h3) {
+  font-family: var(--font-display, var(--font-sans));
+}
+
+.theme-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  width: 100vw;
+  height: 100vh;
+  opacity: 0;
+  transition: opacity 600ms var(--ease-out-soft);
+}
+.theme-backdrop[data-ready="true"] {
+  opacity: 1;
+}
+:root[data-fx="off"] .theme-backdrop {
+  display: none;
+}
+
+/* --- Cyberpunk: cantos cortados, neon e caixa alta ------------------------ */
+:root[data-skin="cyberpunk"] {
+  --radius-sheet: 4px;
+  --radius-cell: 2px;
+  --shadow-lift: 0 0 0 1px rgb(0 240 255 / 0.18), 0 10px 30px -14px rgb(0 240 255 / 0.35);
+  --shadow-overlay: 0 0 0 1px rgb(0 240 255 / 0.35), 0 0 32px -6px rgb(255 0 140 / 0.35), 0 24px 48px -16px rgb(0 0 0 / 0.9);
+  --shadow-dock: 0 0 0 1px rgb(0 240 255 / 0.25), 0 0 24px -8px rgb(0 240 255 / 0.4);
+  --color-scrim: rgb(4 5 12 / 0.78);
+}
+:root[data-skin="cyberpunk"] :is(h1, h2, h3) {
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  text-shadow: 2px 0 0 rgb(255 0 140 / 0.55), -2px 0 0 rgb(0 240 255 / 0.45);
+}
+:root[data-skin="cyberpunk"] .bg-signal {
+  box-shadow: 0 0 0 1px #fcee0a, 0 0 18px -2px rgb(252 238 10 / 0.6);
+}
+:root[data-skin="cyberpunk"] ::selection {
+  background-color: rgb(255 0 140 / 0.45);
+}
+
+/* --- Doki Doki: tudo arredondado e macio ----------------------------------- */
+:root[data-skin="doki"] {
+  --radius-sheet: 20px;
+  --radius-cell: 12px;
+  --shadow-lift: 0 1px 2px rgb(232 72 140 / 0.12), 0 12px 28px -14px rgb(232 72 140 / 0.45);
+  --shadow-overlay: 0 0 0 1px rgb(232 72 140 / 0.18), 0 22px 50px -16px rgb(232 72 140 / 0.5);
+  --shadow-dock: 0 0 0 1px rgb(232 72 140 / 0.16), 0 14px 32px -14px rgb(232 72 140 / 0.45);
+  --color-scrim: rgb(120 30 80 / 0.35);
+}
+:root[data-skin="doki"] .bg-signal {
+  box-shadow: 0 6px 16px -8px rgb(232 72 140 / 0.9);
+}
+:root[data-skin="doki"] ::selection {
+  background-color: rgb(255 140 198 / 0.45);
+}
+
+/* --- Omori: traço preto e sombra chapada, como papel recortado ------------- */
+:root[data-skin="omori"] {
+  --radius-sheet: 6px;
+  --radius-cell: 4px;
+  --shadow-lift: 0 0 0 2px #000, 4px 4px 0 0 #000;
+  --shadow-overlay: 0 0 0 2px #000, 6px 6px 0 0 #000;
+  --shadow-dock: 0 0 0 2px #000, 4px 4px 0 0 #000;
+  --color-scrim: rgb(255 255 255 / 0.7);
+}
+:root[data-skin="omori"] :is(h1, h2, h3) {
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
+:root[data-skin="omori"] .bg-signal {
+  box-shadow: 3px 3px 0 0 #b9a6ff;
+}
+:root[data-skin="omori"] ::selection {
+  background-color: #000;
+  color: #fff;
+}
+
+/* --- Shadow: lâmina, itálico e brasa ---------------------------------------- */
+:root[data-skin="shadow"] {
+  --radius-sheet: 6px;
+  --radius-cell: 3px;
+  --shadow-lift: 0 0 0 1px rgb(224 24 43 / 0.16), 0 12px 30px -14px rgb(0 0 0 / 0.9);
+  --shadow-overlay: 0 0 0 1px rgb(224 24 43 / 0.4), 0 0 40px -10px rgb(224 24 43 / 0.45), 0 24px 50px -16px rgb(0 0 0 / 0.95);
+  --shadow-dock: 0 0 0 1px rgb(224 24 43 / 0.3), 0 14px 36px -12px rgb(0 0 0 / 0.9);
+  --color-scrim: rgb(5 0 1 / 0.8);
+}
+:root[data-skin="shadow"] :is(h1, h2, h3) {
+  font-style: italic;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+:root[data-skin="shadow"] .bg-signal {
+  box-shadow: 0 0 20px -4px rgb(224 24 43 / 0.85);
+}
+:root[data-skin="shadow"] ::selection {
+  background-color: rgb(224 24 43 / 0.55);
+  color: #fff;
+}
+
+/* --- Matrix: fósforo que brilha --------------------------------------------- */
+:root[data-skin="matrix"] {
+  --radius-sheet: 2px;
+  --radius-cell: 0px;
+  --shadow-lift: 0 0 0 1px rgb(0 255 102 / 0.14), 0 0 24px -12px rgb(0 255 102 / 0.4);
+  --shadow-overlay: 0 0 0 1px rgb(0 255 102 / 0.35), 0 0 36px -10px rgb(0 255 102 / 0.45);
+  --shadow-dock: 0 0 0 1px rgb(0 255 102 / 0.25), 0 0 26px -10px rgb(0 255 102 / 0.4);
+  --color-scrim: rgb(0 4 1 / 0.82);
+}
+:root[data-skin="matrix"] body {
+  text-shadow: 0 0 6px rgb(0 255 102 / 0.22);
+}
+:root[data-skin="matrix"] .bg-signal {
+  box-shadow: 0 0 16px -2px rgb(0 255 102 / 0.7);
+}
+:root[data-skin="matrix"] ::selection {
+  background-color: #00ff66;
+  color: #001a0a;
+}
+
+/* --- Vaporwave: degradê de fita VHS ----------------------------------------- */
+:root[data-skin="vaporwave"] {
+  --radius-sheet: 14px;
+  --radius-cell: 8px;
+  --shadow-lift: 0 0 0 1px rgb(255 113 206 / 0.16), 0 12px 30px -14px rgb(1 205 254 / 0.35);
+  --shadow-overlay: 0 0 0 1px rgb(255 113 206 / 0.3), 0 22px 50px -16px rgb(255 113 206 / 0.45);
+  --shadow-dock: 0 0 0 1px rgb(1 205 254 / 0.25), 0 14px 34px -12px rgb(255 113 206 / 0.45);
+  --color-scrim: rgb(20 8 38 / 0.72);
+}
+:root[data-skin="vaporwave"] :is(h1, h2) {
+  background: linear-gradient(90deg, #ff71ce, #b967ff 50%, #01cdfe);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+:root[data-skin="vaporwave"] .bg-signal {
+  background-image: linear-gradient(90deg, #ff71ce, #b967ff);
+  box-shadow: 0 8px 22px -10px rgb(255 113 206 / 0.9);
+}
+:root[data-skin="vaporwave"] ::selection {
+  background-color: rgb(1 205 254 / 0.4);
+}
+
+/* A troca de pele entra com um véu rápido. */
+@keyframes skin-in {
+  from {
+    filter: saturate(0.4) brightness(1.15);
+  }
+  to {
+    filter: none;
+  }
+}
+:root.theme-switching body {
+  animation: skin-in 420ms var(--ease-out-soft);
+}
+
+/* Prévia de um tema na galeria: uma janelinha que respira no hover. */
+.theme-card {
+  transition:
+    transform 220ms var(--ease-out-soft),
+    box-shadow 220ms var(--ease-out-soft);
+}
+.theme-card:hover:not(:disabled) {
+  transform: translateY(-2px);
+}
+
+/* Chegada de um tema que alguém escolheu para você. */
+@keyframes theme-gift-in {
+  from {
+    opacity: 0;
+    transform: translateY(16px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.theme-gift {
+  animation: theme-gift-in 420ms var(--ease-out-soft);
+}

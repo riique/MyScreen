@@ -1,10 +1,12 @@
-import { Eye, EyeOff, KeyRound, X } from "lucide-react";
+import { Eye, EyeOff, KeyRound, Lock, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import type { AppSettings, ThemePreference, UpdateStatus } from "@shared/ipc";
+import type { AppSettings, UpdateStatus } from "@shared/ipc";
 import { UNATTENDED_PASSWORD_MAX, UNATTENDED_PASSWORD_MIN } from "@shared/remote/unattendedAuth";
-import { Button, CheckCell, ChoiceRow, Field, inputClass } from "@/components/sheet";
+import { Button, CheckCell, Field, inputClass } from "@/components/sheet";
+import { ThemeGallery } from "@/components/ThemeGallery";
 import { DownloadFacts, ProgressBar } from "@/components/UpdateProgress";
-import { readThemePreference, setThemePreference } from "@/lib/theme";
+import { setThemeChoice, setThemeFx, useThemeState } from "@/lib/theme";
+import { THEMES } from "@/lib/themes";
 import { setServerUrlCache } from "@/platform";
 
 type Section = "tema" | "servidor" | "atalhos" | "controle" | "audios" | "updates";
@@ -30,7 +32,7 @@ export function AppSettingsDialog({ open, onClose }: { open: boolean; onClose: (
   const [server, setServer] = useState("");
   const [serverError, setServerError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
-  const [theme, setTheme] = useState<ThemePreference>(readThemePreference);
+  const theme = useThemeState();
   const [section, setSection] = useState<Section>("tema");
   const panelRef = useRef<HTMLDivElement>(null);
 
@@ -38,7 +40,6 @@ export function AppSettingsDialog({ open, onClose }: { open: boolean; onClose: (
     if (!open) return;
     setSaved(false);
     setServerError(null);
-    setTheme(readThemePreference());
     void window.myscreen.settings.get().then((s) => {
       setSettings(s);
       setServer(s.serverUrl);
@@ -149,25 +150,39 @@ export function AppSettingsDialog({ open, onClose }: { open: boolean; onClose: (
 
           <div className="mt-6 max-w-[40rem] space-y-6">
             {section === "tema" ? (
-              <div>
-                <span className="label-col">Tema</span>
-                <ChoiceRow
-                  className="mt-2"
-                  name="set-theme"
-                  ariaLabel="Tema"
-                  value={theme}
-                  onChange={(v) => {
-                    const pref = v as ThemePreference;
-                    setTheme(pref);
-                    setThemePreference(pref);
-                  }}
-                  options={[
-                    { value: "dark", label: "Escuro" },
-                    { value: "light", label: "Claro" },
-                    { value: "system", label: "Seguir o Windows" },
-                  ]}
-                />
-              </div>
+              <>
+                {theme.lock ? (
+                  <div className="flex items-start gap-3 border border-signal-line bg-signal-wash px-4 py-3 [border-radius:var(--radius-sheet)]">
+                    <Lock aria-hidden size={16} strokeWidth={2.25} className="mt-0.5 shrink-0 text-ink" />
+                    <p className="text-[0.875rem] leading-[1.5] text-ink">
+                      <strong className="font-semibold">{theme.lock.byName || "Alguém"}</strong> travou seu tema em{" "}
+                      <strong className="font-semibold">{THEMES[theme.lock.theme].name}</strong>. Só essa pessoa pode
+                      tirar, numa sala com você.
+                    </p>
+                  </div>
+                ) : null}
+                <div>
+                  <span className="label-col">Tema</span>
+                  <div className="mt-2">
+                    <ThemeGallery
+                      includeSystem
+                      value={theme.lock ? theme.lock.theme : theme.choice}
+                      lockedTheme={theme.lock?.theme}
+                      disabled={theme.lock !== null}
+                      onChange={setThemeChoice}
+                    />
+                  </div>
+                </div>
+                <div className="border-y border-rule bg-sheet [border-radius:var(--radius-sheet)]">
+                  <CheckCell
+                    name="set-theme-fx"
+                    checked={theme.fx}
+                    onChange={setThemeFx}
+                    label="Fundo animado"
+                    note="Neon, corações, rabiscos, brasas e código caindo nos temas que têm. Desligue se o PC estiver no limite durante a transmissão."
+                  />
+                </div>
+              </>
             ) : null}
 
             {section === "servidor" ? (

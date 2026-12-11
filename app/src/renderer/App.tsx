@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { ThemeBackdrop } from "./components/ThemeBackdrop";
 import { Home } from "./pages/Home";
 import { RoomScreen } from "./pages/RoomScreen";
 
@@ -29,8 +30,14 @@ export function App() {
     return window.myscreen.app.onNavigate(goRoom);
   }, [goRoom]);
 
-  if (view.name === "room") {
-    return <RoomScreen key={view.id} roomId={view.id} onLeave={() => setView({ name: "home" })} />;
-  }
-  return <Home onEnterRoom={goRoom} />;
+  return (
+    <>
+      <ThemeBackdrop />
+      {view.name === "room" ? (
+        <RoomScreen key={view.id} roomId={view.id} onLeave={() => setView({ name: "home" })} />
+      ) : (
+        <Home onEnterRoom={goRoom} />
+      )}
+    </>
+  );
 }

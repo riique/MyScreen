@@ -119,7 +119,11 @@ import {
   X,
   EyeOff,
   Eye,
+  Palette,
 } from "lucide-react";
+import { ThemeAssignDialog } from "./theme/ThemeAssignDialog";
+import { ThemeGiftToast } from "./theme/ThemeGiftToast";
+import { useThemeAssignments } from "./theme/useThemeAssignments";
 
 /** Nomes de erro de mídia que valem uma explicação, e não um "erro desconhecido". */
 const MEDIA_ERROR_NAMES = new Set([
@@ -410,6 +414,9 @@ export function ConferenceStage({
   useCallSounds(room);
   // Transmissões de que eu saí: não recebo a tela nem o som delas até voltar.
   const leftShares = useLeftShares(room);
+  // Tema travado para outra pessoa (e o que alguém travou para você).
+  const themes = useThemeAssignments();
+  const [themeTarget, setThemeTarget] = useState<RemoteParticipant | null>(null);
 
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isShareDialogOpen, setIsShareDialogOpen] = useState(false);
@@ -1381,13 +1388,17 @@ export function ConferenceStage({
     rcTextOpen,
     setRcTextOpen,
     leftShares,
+    onThemeFor: (p: Participant) => {
+      if (!p.isLocal) setThemeTarget(p as RemoteParticipant);
+    },
+    themeOf: themes.assignedTo,
   };
 
   const callRef = useRef<HTMLElement>(null);
   const callFullscreen = fullscreenEl !== null && fullscreenEl === callRef.current;
 
   return (
-    <div ref={shellRef} className="fixed inset-0 z-50 flex flex-col overscroll-none bg-paper text-ink">
+    <div ref={shellRef} className="app-floor fixed inset-0 z-50 flex flex-col overscroll-none bg-paper text-ink">
       {/* --- Barra de título (área de arrastar da janela) --------------- */}
       <header className="app-drag titlebar-pad flex h-12 shrink-0 items-center justify-between gap-3 bg-band-2 pl-4">
         <div className="flex min-w-0 items-center gap-3">
@@ -1659,6 +1670,18 @@ export function ConferenceStage({
         onApply={applyMediaSettings}
         devices={devices}
       />
+
+      {themeTarget ? (
+        <ThemeAssignDialog
+          name={themeTarget.name || themeTarget.identity}
+          current={themes.assignedTo(themeTarget)}
+          onAssign={(theme) => themes.assign(themeTarget, theme)}
+          onClear={() => themes.clear(themeTarget)}
+          onClose={() => setThemeTarget(null)}
+        />
+      ) : null}
+
+      {themes.gift ? <ThemeGiftToast gift={themes.gift} onDismiss={themes.dismissGift} /> : null}
 
       {remoteHost.consent ? (
         <ConsentDialog key={remoteHost.consent.reqId} request={remoteHost.consent} onDecide={remoteHost.decide} />
@@ -2142,6 +2165,10 @@ type TileShared = {
   rcTextOpen: boolean;
   setRcTextOpen: (open: boolean | ((v: boolean) => boolean)) => void;
   leftShares: LeftShares;
+  /** Abre a escolha de tema para essa pessoa. */
+  onThemeFor: (participant: Participant) => void;
+  /** O tema que você travou para essa pessoa. */
+  themeOf: (participant: Participant) => string | null;
 };
 
 /* ---------------------------------------------------------------------------
@@ -2310,6 +2337,8 @@ function Tile({
   rcTextOpen,
   setRcTextOpen,
   leftShares,
+  onThemeFor,
+  themeOf,
 }: {
   trackRef: TrackReferenceOrPlaceholder;
   /** "stage": o destaque, ocupando a chamada; "grid": um quadro da grade. */
@@ -2554,6 +2583,13 @@ function Tile({
           y={menu.y}
           onClose={() => setMenu(null)}
           items={[
+            !participant.isLocal
+              ? {
+                  label: themeOf(participant) ? `Tema de ${name} (travado)` : `Escolher tema para ${name}`,
+                  icon: <Palette size={14} strokeWidth={1.75} aria-hidden />,
+                  onSelect: () => onThemeFor(participant),
+                }
+              : null,
             canLeave
               ? isLeft
                 ? {

@@ -62,6 +62,7 @@ export interface AudioLevel {
 }
 
 export type ThemePreference = "light" | "dark" | "system";
+export type ThemeBarColors = { bar: string; ink: string; paper: string };
 
 export interface AppSettings {
   serverUrl: string;
@@ -226,7 +227,8 @@ export interface DesktopBridge {
     info(): Promise<{ version: string; platform: string; isPackaged: boolean }>;
     consumePendingRoom(): Promise<string | null>;
     onNavigate(cb: (roomId: string) => void): () => void;
-    setTheme(effective: "light" | "dark", preference: ThemePreference): void;
+    /** `colors`: a faixa da barra de título, o símbolo dos botões e o chão (hex). */
+    setTheme(effective: "light" | "dark", preference: ThemePreference, colors?: ThemeBarColors): void;
     openPrivacySettings(kind: "webcam" | "microphone"): void;
     openExternal(url: string): void;
     /** Link clicado no chat: qualquer http(s), no navegador padrão. */

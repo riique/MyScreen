@@ -115,7 +115,7 @@ export function Home({ onEnterRoom }: { onEnterRoom: (id: string) => void }) {
   }
 
   return (
-    <div className="flex h-full flex-col bg-paper">
+    <div className="app-floor flex h-full flex-col bg-paper">
       <AppBar>
         <span className="mr-2 hidden items-center gap-2 text-[0.8125rem] text-ink-2 sm:flex">
           <span aria-hidden className="size-2 rounded-full bg-ok" />
