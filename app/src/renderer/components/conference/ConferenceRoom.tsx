@@ -97,6 +97,26 @@ import {
 import { LogoMark } from "@/components/Logo";
 import { buttonClass } from "@/components/sheet";
 import { cn } from "@/lib/utils";
+import {
+  CORNERS,
+  MINI_GAP,
+  MINI_MARGIN,
+  NO_ZOOM,
+  ZOOM_MAX,
+  dropTarget,
+  miniCapacity,
+  miniWidth,
+  panBy,
+  readMiniCorner,
+  readMiniHidden,
+  wheelFactor,
+  writeMiniCorner,
+  writeMiniHidden,
+  zoomAt,
+  type Corner,
+  type DropTarget,
+  type Zoom,
+} from "@/lib/stageLayout";
 import { probeEncoders } from "@/lib/codecProbe";
 import { chooseScreenCodec, isSvcCodec } from "@shared/codec";
 import { usePlatform } from "@/platform";
@@ -120,7 +140,10 @@ import {
   X,
   EyeOff,
   Eye,
+  GripHorizontal,
   Palette,
+  ZoomIn,
+  ZoomOut,
 } from "lucide-react";
 import { ThemeAssignDialog } from "./theme/ThemeAssignDialog";
 import { ThemeGiftToast } from "./theme/ThemeGiftToast";
@@ -1228,6 +1251,125 @@ export function ConferenceStage({
     [focusKeysJoined],
   );
 
+  /* --- Miniaturas e arrastar quadros --------------------------------------
+     No destaque (e na tela cheia da chamada), quem não está nele fica em
+     miniatura num canto. Segurar e arrastar: uma miniatura solta no meio vai
+     para o destaque; solta num canto, leva as miniaturas para lá. O destaque
+     arrastado até um canto vira miniatura, e outro quadro assume o meio. */
+  const [miniCorner, setMiniCornerState] = useState<Corner>(readMiniCorner);
+  const [miniHidden, setMiniHiddenState] = useState(readMiniHidden);
+  const setMiniCorner = useCallback((corner: Corner) => {
+    setMiniCornerState(corner);
+    writeMiniCorner(corner);
+  }, []);
+  const setMiniHidden = useCallback((hidden: boolean) => {
+    setMiniHiddenState(hidden);
+    writeMiniHidden(hidden);
+  }, []);
+  const miniTiles = showFocus ? allTiles.filter((t) => !focusKeys.includes(tileKey(t))) : [];
+  const stageAvoid: Corner | null = miniTiles.length > 0 && !miniHidden ? miniCorner : null;
+
+  const stageRef = useRef<HTMLDivElement>(null);
+  const [stageBox, setStageBox] = useState({ w: 0, h: 0 });
+  useLayoutEffect(() => {
+    const el = stageRef.current;
+    if (!el) return;
+    const observer = new ResizeObserver(([entry]) => {
+      const { width, height } = entry.contentRect;
+      setStageBox({ w: width, h: height });
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  const [drag, setDrag] = useState<StageDrag | null>(null);
+  const dragCleanup = useRef<(() => void) | null>(null);
+  useEffect(() => () => dragCleanup.current?.(), []);
+
+  /** O que soltar faz; lê o estado da hora, não o de quando o arrasto começou. */
+  const dropRef = useRef<(kind: StageDrag["kind"], key: string | null, target: DropTarget) => void>(() => {});
+  dropRef.current = (kind, key, target) => {
+    if (target === "center") {
+      if (kind === "mini" && key) {
+        setPinned([key]);
+        setView("focus");
+      }
+      return;
+    }
+    setMiniCorner(target);
+    setMiniHidden(false);
+    if (kind !== "stage" || !key) return;
+    const rest = focusKeys.filter((k) => k !== key);
+    if (rest.length > 0) {
+      setPinned(rest);
+      return;
+    }
+    // O meio não fica vazio: entra outra tela no ar, ou a primeira câmera.
+    const others = allTiles.filter((t) => tileKey(t) !== key);
+    const next = others.find((t) => t.source === Track.Source.ScreenShare && !isLeftShare(t)) ?? others[0];
+    if (next) setPinned([tileKey(next)]);
+  };
+
+  const beginDrag = useCallback((kind: StageDrag["kind"], key: string | null, x: number, y: number) => {
+    const stage = stageRef.current;
+    if (!stage) return;
+    dragCleanup.current?.();
+    const tile = key ? tilesRef.current.find((t) => tileKey(t) === key) : undefined;
+    const allowCenter = kind !== "group";
+    const locate = (cx: number, cy: number) => {
+      const r = stage.getBoundingClientRect();
+      const px = cx - r.left;
+      const py = cy - r.top;
+      return { x: px, y: py, target: dropTarget(px, py, r.width, r.height, allowCenter) };
+    };
+    let last = locate(x, y);
+    setDrag({
+      kind,
+      key,
+      label: tile ? trackLabel(tile) : "Miniaturas",
+      isScreen: tile?.source === Track.Source.ScreenShare,
+      ...last,
+    });
+    const userSelect = document.body.style.userSelect;
+    document.body.style.userSelect = "none";
+
+    const move = (event: PointerEvent) => {
+      last = locate(event.clientX, event.clientY);
+      setDrag((d) => (d ? { ...d, ...last } : d));
+    };
+    const end = (commit: boolean) => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", cancel);
+      window.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("blur", cancel);
+      document.body.style.userSelect = userSelect;
+      dragCleanup.current = null;
+      setDrag(null);
+      if (commit) dropRef.current(kind, key, last.target);
+    };
+    const up = () => end(true);
+    const cancel = () => end(false);
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      end(false);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", cancel);
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("blur", cancel);
+    dragCleanup.current = cancel;
+  }, []);
+
+  const canDragTiles = showFocus && allTiles.length > 1;
+  const onDragTile = useCallback(
+    (kind: "stage" | "mini", key: string, x: number, y: number) => beginDrag(kind, key, x, y),
+    [beginDrag],
+  );
+
   /* --- Janelas separadas e flutuantes -------------------------------------
      `window.open("")` vira uma BrowserWindow com moldura nativa (o processo
      principal acrescenta "Sempre no topo" e "Mover para o monitor" no botão
@@ -1404,8 +1546,33 @@ export function ConferenceStage({
     [remoteViewer],
   );
 
+  const callRef = useRef<HTMLElement>(null);
+  const callFullscreen = fullscreenEl !== null && fullscreenEl === callRef.current;
+
+  /* Tela cheia de um quadro é a da chamada com ele no destaque: as outras
+     pessoas continuam em miniatura no canto escolhido. */
+  const fullscreenTile = useCallback(
+    (key: string) => {
+      const call = callRef.current;
+      if (!call) return;
+      if (document.fullscreenElement === call) {
+        void document.exitFullscreen();
+        return;
+      }
+      if (!focusKeysJoined.split("|").includes(key)) setPinned([key]);
+      setView("focus");
+      toggleFullscreen(call);
+    },
+    [focusKeysJoined, toggleFullscreen],
+  );
+
   const tileProps: TileShared = {
     awake,
+    stageFullscreen: callFullscreen,
+    onStageFullscreen: fullscreenTile,
+    avoidCorner: stageAvoid,
+    onDragTile: canDragTiles ? onDragTile : null,
+    draggingKey: drag?.key ?? null,
     onStats: (key: string) => {
       setStatsKey(key);
       setStatsOpen(true);
@@ -1427,9 +1594,6 @@ export function ConferenceStage({
     },
     themeOf: themes.assignedTo,
   };
-
-  const callRef = useRef<HTMLElement>(null);
-  const callFullscreen = fullscreenEl !== null && fullscreenEl === callRef.current;
 
   return (
     <div ref={shellRef} className="app-floor fixed inset-0 z-50 flex flex-col overscroll-none bg-paper text-ink">
@@ -1510,7 +1674,7 @@ export function ConferenceStage({
         className={cn("relative z-10 shrink-0 bg-monitor", !awake && showFocus && "cursor-none")}
         style={{ height: callFullscreen ? "100%" : callH }}
       >
-        <div className="absolute inset-y-0 left-0 flex" style={{ right: statsOpen ? STATS_W : 0 }}>
+        <div ref={stageRef} className="absolute inset-y-0 left-0 flex" style={{ right: statsOpen ? STATS_W : 0 }}>
           {showFocus && focusTiles.length > 1 ? (
             <div className="flex min-h-0 min-w-0 flex-1 p-2">
               <SplitStage tiles={focusTiles} tileProps={tileProps} onExit={() => setPinned([])} />
@@ -1531,6 +1695,27 @@ export function ConferenceStage({
           ) : (
             <EmptyStage onShare={() => setIsShareDialogOpen(true)} />
           )}
+
+          {miniTiles.length > 0 ? (
+            <MiniDock
+              tiles={miniTiles}
+              corner={miniCorner}
+              hidden={miniHidden}
+              stage={stageBox}
+              awake={awake}
+              tileProps={tileProps}
+              onCorner={setMiniCorner}
+              onHidden={setMiniHidden}
+              onPick={(key) => {
+                setPinned([key]);
+                setView("focus");
+              }}
+              onShowAll={() => setView("grid")}
+              onDragGroup={(x, y) => beginDrag("group", null, x, y)}
+            />
+          ) : null}
+
+          {drag ? <DropZones drag={drag} stage={stageBox} /> : null}
         </div>
 
         {statsOpen ? (
@@ -2203,7 +2388,257 @@ type TileShared = {
   onThemeFor: (participant: Participant) => void;
   /** O tema que você travou para essa pessoa. */
   themeOf: (participant: Participant) => string | null;
+  /** A chamada está em tela cheia: o destaque se porta como quadro em tela cheia. */
+  stageFullscreen: boolean;
+  /** Tela cheia (da chamada) com este quadro no destaque, ou sair dela. */
+  onStageFullscreen: (key: string) => void;
+  /** Canto ocupado pelas miniaturas: nome e zoom do destaque saem dele. */
+  avoidCorner: Corner | null;
+  /** Começa a arrastar um quadro pelo palco; null quando não há para onde. */
+  onDragTile: ((kind: "stage" | "mini", key: string, x: number, y: number) => void) | null;
+  /** O quadro que está sendo arrastado agora. */
+  draggingKey: string | null;
 };
+
+type StageDrag = {
+  kind: "stage" | "mini" | "group";
+  key: string | null;
+  label: string;
+  isScreen: boolean;
+  /** Ponteiro, relativo ao palco. */
+  x: number;
+  y: number;
+  target: DropTarget;
+};
+
+/** Arrasto só começa depois de o ponteiro andar isto: clique continua clique. */
+const DRAG_THRESHOLD = 6;
+
+const CORNER_LABEL: Record<Corner, string> = {
+  "top-left": "Canto superior esquerdo",
+  "top-right": "Canto superior direito",
+  "bottom-left": "Canto inferior esquerdo",
+  "bottom-right": "Canto inferior direito",
+};
+
+function cornerStyle(corner: Corner, inset: number): React.CSSProperties {
+  return {
+    [corner.startsWith("top") ? "top" : "bottom"]: inset,
+    [corner.endsWith("left") ? "left" : "right"]: inset,
+  };
+}
+
+/** Os quatro cantos num quadradinho 2×2: um clique leva as miniaturas para lá. */
+function CornerPicker({ value, onChange }: { value: Corner; onChange: (corner: Corner) => void }) {
+  return (
+    <div role="radiogroup" aria-label="Canto das miniaturas" className="grid grid-cols-2 gap-0.5 p-1">
+      {CORNERS.map((corner) => (
+        <button
+          key={corner}
+          type="button"
+          role="radio"
+          aria-checked={corner === value}
+          aria-label={CORNER_LABEL[corner]}
+          title={CORNER_LABEL[corner]}
+          onClick={(event) => {
+            event.stopPropagation();
+            onChange(corner);
+          }}
+          className={cn(
+            "size-2.5 rounded-[2px] transition-colors",
+            corner === value ? "bg-white" : "bg-white/30 hover:bg-white/60",
+          )}
+        />
+      ))}
+    </div>
+  );
+}
+
+/**
+ * As miniaturas de quem não está no destaque, empilhadas num canto. A barrinha
+ * junto ao canto arrasta todas, escolhe o canto num clique ou esconde.
+ */
+function MiniDock({
+  tiles,
+  corner,
+  hidden,
+  stage,
+  awake,
+  tileProps,
+  onCorner,
+  onHidden,
+  onPick,
+  onShowAll,
+  onDragGroup,
+}: {
+  tiles: TrackReferenceOrPlaceholder[];
+  corner: Corner;
+  hidden: boolean;
+  stage: { w: number; h: number };
+  awake: boolean;
+  tileProps: TileShared;
+  onCorner: (corner: Corner) => void;
+  onHidden: (hidden: boolean) => void;
+  onPick: (key: string) => void;
+  onShowAll: () => void;
+  onDragGroup: (x: number, y: number) => void;
+}) {
+  const grip = useRef<{ x: number; y: number; id: number } | null>(null);
+  const top = corner.startsWith("top");
+  const right = corner.endsWith("right");
+
+  if (stage.w === 0) return null;
+
+  if (hidden) {
+    return (
+      <button
+        type="button"
+        onClick={() => onHidden(false)}
+        className={cn(
+          "absolute z-20 flex items-center gap-1.5 rounded-md bg-black/65 px-2.5 py-1.5 text-[0.75rem] font-medium text-white backdrop-blur-sm transition-[opacity,background-color] duration-200 hover:bg-black/85",
+          !awake && "opacity-40",
+        )}
+        style={cornerStyle(corner, MINI_MARGIN)}
+      >
+        <Eye size={13} strokeWidth={2} aria-hidden />
+        {tiles.length === 1 ? "Mostrar a miniatura" : `Mostrar ${tiles.length} miniaturas`}
+      </button>
+    );
+  }
+
+  const w = miniWidth(stage.w);
+  const h = Math.round(w / ASPECT);
+  const BAR_H = 24;
+  const capacity = miniCapacity(stage.h, h, BAR_H + MINI_GAP);
+  const overflow = tiles.length > capacity;
+  const shown = overflow ? tiles.slice(0, capacity - 1) : tiles;
+
+  return (
+    <div
+      aria-label="Miniaturas"
+      className={cn("absolute z-20 flex gap-2", top ? "flex-col" : "flex-col-reverse", right ? "items-end" : "items-start")}
+      style={{ ...cornerStyle(corner, MINI_MARGIN), gap: MINI_GAP }}
+    >
+      <div
+        className={cn(
+          "flex items-center gap-0.5 rounded-md bg-black/65 text-white backdrop-blur-sm transition-opacity duration-200",
+          !right && "flex-row-reverse",
+          awake ? "opacity-100" : "pointer-events-none opacity-0",
+        )}
+        style={{ height: BAR_H }}
+      >
+        <button
+          type="button"
+          aria-label="Arraste para levar as miniaturas a outro canto"
+          title="Arraste para outro canto"
+          onPointerDown={(event) => {
+            if (event.button !== 0) return;
+            event.currentTarget.setPointerCapture(event.pointerId);
+            grip.current = { x: event.clientX, y: event.clientY, id: event.pointerId };
+          }}
+          onPointerMove={(event) => {
+            const g = grip.current;
+            if (!g || g.id !== event.pointerId) return;
+            if (Math.hypot(event.clientX - g.x, event.clientY - g.y) < DRAG_THRESHOLD) return;
+            grip.current = null;
+            event.currentTarget.releasePointerCapture(event.pointerId);
+            onDragGroup(event.clientX, event.clientY);
+          }}
+          onPointerUp={() => {
+            grip.current = null;
+          }}
+          onPointerCancel={() => {
+            grip.current = null;
+          }}
+          className="flex h-full cursor-grab items-center px-1.5 text-white/80 hover:text-white active:cursor-grabbing"
+        >
+          <GripHorizontal size={14} strokeWidth={2} aria-hidden />
+        </button>
+        <CornerPicker value={corner} onChange={onCorner} />
+        <button
+          type="button"
+          aria-label="Esconder as miniaturas"
+          title="Esconder as miniaturas"
+          onClick={() => onHidden(true)}
+          className="flex h-full items-center px-1.5 text-white/80 hover:text-white"
+        >
+          <EyeOff size={13} strokeWidth={2} aria-hidden />
+        </button>
+      </div>
+
+      {shown.map((t) => {
+        const key = tileKey(t);
+        return (
+          <div
+            key={key}
+            className={cn(
+              "overflow-hidden shadow-[0_6px_20px_rgba(0,0,0,0.45)] ring-1 ring-white/15 transition-opacity [border-radius:var(--radius-cell)]",
+              tileProps.draggingKey === key && "opacity-40",
+            )}
+            style={{ width: w, height: h }}
+          >
+            <Tile trackRef={t} variant="mini" onActivate={() => onPick(key)} {...tileProps} />
+          </div>
+        );
+      })}
+
+      {overflow ? (
+        <button
+          type="button"
+          onClick={onShowAll}
+          className="flex items-center justify-center bg-black/70 text-[0.875rem] font-semibold text-white ring-1 ring-white/15 transition-colors hover:bg-black/85 [border-radius:var(--radius-cell)]"
+          style={{ width: w, height: h }}
+        >
+          +{tiles.length - shown.length} · ver todos
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+/** Enquanto arrasta: os cantos (e o meio, quando vale) acendem onde o quadro vai cair. */
+function DropZones({ drag, stage }: { drag: StageDrag; stage: { w: number; h: number } }) {
+  const w = miniWidth(stage.w);
+  const h = Math.round(w / ASPECT);
+  const center =
+    drag.kind === "mini" ? "Pôr no destaque" : drag.kind === "stage" ? "Manter no destaque" : null;
+  const Icon = drag.isScreen ? Monitor : Video;
+  return (
+    <div aria-hidden className="pointer-events-none absolute inset-0 z-40">
+      <div className="absolute inset-0 bg-black/25" />
+      {CORNERS.map((corner) => (
+        <div
+          key={corner}
+          className={cn(
+            "absolute border-2 border-dashed transition-colors duration-100 [border-radius:var(--radius-cell)]",
+            drag.target === corner ? "border-signal bg-signal/25" : "border-white/35 bg-white/5",
+          )}
+          style={{ ...cornerStyle(corner, MINI_MARGIN), width: w, height: h }}
+        />
+      ))}
+      {center ? (
+        <div
+          className={cn(
+            "absolute top-1/2 left-1/2 flex -translate-x-1/2 -translate-y-1/2 items-center justify-center border-2 border-dashed text-[0.875rem] font-semibold transition-colors duration-100 [border-radius:var(--radius-sheet)]",
+            drag.target === "center" ? "border-signal bg-signal/25 text-white" : "border-white/35 bg-white/5 text-white/75",
+          )}
+          style={{ width: stage.w * 0.4, height: stage.h * 0.5 }}
+        >
+          {center}
+        </div>
+      ) : null}
+      {drag.kind !== "group" ? (
+        <div
+          className="absolute flex items-center justify-center gap-1.5 bg-[#1e1f22]/90 px-2 text-[0.75rem] font-semibold text-white shadow-[0_10px_30px_rgba(0,0,0,0.5)] ring-2 ring-signal [border-radius:var(--radius-cell)]"
+          style={{ left: drag.x - w / 2, top: drag.y - h / 2, width: w, height: h }}
+        >
+          <Icon size={14} strokeWidth={2} className="shrink-0" />
+          <span className="truncate">{drag.label}</span>
+        </div>
+      ) : null}
+    </div>
+  );
+}
 
 /* ---------------------------------------------------------------------------
    Grade de câmeras
@@ -2373,11 +2808,16 @@ function Tile({
   leftShares,
   onThemeFor,
   themeOf,
+  stageFullscreen,
+  onStageFullscreen,
+  avoidCorner,
+  onDragTile,
+  draggingKey,
 }: {
   trackRef: TrackReferenceOrPlaceholder;
-  /** "stage": o destaque, ocupando a chamada; "grid": um quadro da grade. */
-  variant: "stage" | "grid";
-  /** Clique simples no quadro (destaque → grade; grade → destaque). */
+  /** "stage": o destaque, ocupando a chamada; "grid": um quadro da grade; "mini": miniatura no canto. */
+  variant: "stage" | "grid" | "mini";
+  /** Clique simples no quadro (destaque → grade; grade ou miniatura → destaque). */
   onActivate?: () => void;
 } & TileShared) {
   const ref = useRef<HTMLDivElement>(null);
@@ -2385,7 +2825,10 @@ function Tile({
   const key = tileKey(trackRef);
   const isScreen = trackRef.source === Track.Source.ScreenShare;
   const isPinned = pinnedKeys.includes(key);
-  const isFullscreen = fullscreenEl !== null && fullscreenEl === ref.current;
+  const isMini = variant === "mini";
+  // O próprio quadro em tela cheia (só ao controlar), ou o destaque da chamada em tela cheia.
+  const ownFullscreen = fullscreenEl !== null && fullscreenEl === ref.current;
+  const isFullscreen = ownFullscreen || (variant === "stage" && stageFullscreen);
 
   const speaking = useIsSpeaking(participant);
   const micMuted = useIsMuted({
@@ -2447,18 +2890,102 @@ function Tile({
 
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
 
+  /* --- Zoom -----------------------------------------------------------------
+     No destaque: a roda aproxima no ponto do mouse (a pinça do touchpad
+     também), e com zoom, arrastar passeia pela imagem. Guardado em fração do
+     quadro, para a tela cheia não desalinhar o que se estava olhando.
+     Controlando o PC remoto não há zoom: o clique tem de cair onde se vê. */
+  const zoomable = isStage && hasVideo && !controlling && !secureDesktop;
+  const [zoom, setZoom] = useState<Zoom>(NO_ZOOM);
+  const zoomed = zoom.s > 1;
+  useEffect(() => {
+    setZoom(NO_ZOOM);
+  }, [key, zoomable]);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || !zoomable) return;
+    const onWheel = (event: WheelEvent) => {
+      event.preventDefault();
+      const r = el.getBoundingClientRect();
+      if (r.width === 0 || r.height === 0) return;
+      const factor = wheelFactor(event.deltaY, event.deltaMode, event.ctrlKey);
+      setZoom((z) => zoomAt(z, factor, (event.clientX - r.left) / r.width, (event.clientY - r.top) / r.height, 1, 1));
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, [zoomable]);
+  const zoomBy = (factor: number) => setZoom((z) => zoomAt(z, factor, 0.5, 0.5, 1, 1));
+
+  /* --- Segurar e arrastar ----------------------------------------------------
+     Com zoom, arrastar passeia pela imagem. Sem zoom, o destaque e as
+     miniaturas saem do lugar: quem solta decide (canto ou meio). */
+  const dragKind = controlling || ownFullscreen ? null : isStage ? "stage" : isMini ? "mini" : null;
+  const gesture = useRef<{ x: number; y: number; id: number; mode: "pan" | "drag"; z0: Zoom } | null>(null);
+  const movedRef = useRef(false);
+  const clickTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(clickTimer.current), []);
+
+  const onPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
+    movedRef.current = false;
+    if (event.button !== 0 || menu) return;
+    if ((event.target as HTMLElement).closest("button, a, input, [role=menu]")) return;
+    const mode = zoomable && zoomed ? "pan" : dragKind && onDragTile ? "drag" : null;
+    if (!mode) return;
+    gesture.current = { x: event.clientX, y: event.clientY, id: event.pointerId, mode, z0: zoom };
+  };
+  const onPointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
+    const g = gesture.current;
+    if (!g || g.id !== event.pointerId) return;
+    const dx = event.clientX - g.x;
+    const dy = event.clientY - g.y;
+    if (!movedRef.current) {
+      if (Math.hypot(dx, dy) < DRAG_THRESHOLD) return;
+      movedRef.current = true;
+      if (g.mode === "drag") {
+        gesture.current = null;
+        if (dragKind && onDragTile) onDragTile(dragKind, key, event.clientX, event.clientY);
+        return;
+      }
+      event.currentTarget.setPointerCapture(event.pointerId);
+    }
+    const el = ref.current;
+    if (!el || el.clientWidth === 0 || el.clientHeight === 0) return;
+    setZoom(panBy(g.z0, dx / el.clientWidth, dy / el.clientHeight, 1, 1));
+  };
+  const endGesture = () => {
+    gesture.current = null;
+  };
+
+  // Nome e zoom do destaque fogem do canto das miniaturas.
+  const labelRight = isStage && avoidCorner === "bottom-left";
+  const zoomLeft = avoidCorner === "top-right";
+  const showZoomBar = zoomable && (zoomed || isScreen);
+
   return (
     <div
       ref={ref}
       data-rc-controlled={controlling ? "" : undefined}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={endGesture}
+      onPointerCancel={endGesture}
       // Controlando, o clique, o duplo clique e o botão direito são do PC remoto.
       onClick={(event) => {
+        // Arrastou (ou passeou com zoom): não é clique. Com zoom, clicar não troca de vista.
+        if (movedRef.current || zoomed) return;
         if (controlling || isFullscreen || menu || !onActivate) return;
         if ((event.target as HTMLElement).closest("button, a, input, [role=menu]")) return;
-        onActivate();
+        // Espera um instante: o segundo clique de um duplo é tela cheia, não troca de vista.
+        clearTimeout(clickTimer.current);
+        if (event.detail > 1) return;
+        clickTimer.current = setTimeout(onActivate, 220);
       }}
-      onDoubleClick={() => {
-        if (!controlling) onToggleFullscreen(ref.current);
+      onDoubleClick={(event) => {
+        clearTimeout(clickTimer.current);
+        if (controlling) return;
+        if ((event.target as HTMLElement).closest("button, a, input, [role=menu]")) return;
+        if (ownFullscreen) onToggleFullscreen(ref.current);
+        else onStageFullscreen(key);
       }}
       onContextMenu={(event) => {
         event.preventDefault();
@@ -2467,17 +2994,20 @@ function Tile({
       className={cn(
         "group relative flex h-full w-full items-center justify-center overflow-hidden",
         isStage ? "bg-monitor" : "bg-[#1e1f22] [border-radius:var(--radius-cell)]",
-        "outline outline-2 -outline-offset-2 transition-[outline-color] duration-200",
+        "outline outline-2 -outline-offset-2 transition-[outline-color,opacity] duration-200",
         controlling ? "outline-live" : speaking && !isScreen && !isStage ? "outline-ok" : "outline-transparent",
-        onActivate && !controlling && "cursor-pointer",
+        zoomed ? "cursor-grab active:cursor-grabbing" : onActivate && !controlling && "cursor-pointer",
         isFullscreen && "[border-radius:0]",
         chromeHidden && "cursor-none",
+        isStage && draggingKey === key && "opacity-50",
       )}
     >
       {isLeft ? (
-        <div className="flex flex-col items-center gap-2 px-3 text-center text-white">
-          <EyeOff size={26} strokeWidth={1.5} aria-hidden className="text-white/70" />
-          <p className="text-[0.8125rem] text-white/80">Você saiu desta transmissão. A tela e o som não chegam até você.</p>
+        <div className={cn("flex flex-col items-center px-3 text-center text-white", isMini ? "gap-1" : "gap-2")}>
+          <EyeOff size={isMini ? 18 : 26} strokeWidth={1.5} aria-hidden className="text-white/70" />
+          {isMini ? null : (
+            <p className="text-[0.8125rem] text-white/80">Você saiu desta transmissão. A tela e o som não chegam até você.</p>
+          )}
           <button
             type="button"
             onClick={(event) => {
@@ -2485,34 +3015,99 @@ function Tile({
               leftShares.rejoin(participant.identity);
             }}
             onDoubleClick={(event) => event.stopPropagation()}
-            className="inline-flex items-center gap-1.5 rounded-md bg-white/15 px-3 py-1.5 text-[0.8125rem] font-medium text-white transition-colors hover:bg-white/25"
+            className={cn(
+              "inline-flex items-center gap-1.5 rounded-md bg-white/15 font-medium text-white transition-colors hover:bg-white/25",
+              isMini ? "px-2 py-1 text-[0.75rem]" : "px-3 py-1.5 text-[0.8125rem]",
+            )}
           >
             <Eye size={14} strokeWidth={1.75} aria-hidden />
-            Voltar à transmissão
+            {isMini ? "Voltar" : "Voltar à transmissão"}
           </button>
         </div>
       ) : secureDesktop ? (
         <p role="status" className="px-4 text-center text-sm text-white">O Windows está exibindo um aviso protegido.</p>
       ) : hasVideo ? (
-        <VideoTrack
-          trackRef={trackRef}
-          className={cn(
-            "h-full w-full",
-            isScreen || variant === "stage" || isFullscreen ? "object-contain" : "object-cover",
-            participant.isLocal && !isScreen && "-scale-x-100",
-          )}
-        />
+        <div
+          className="h-full w-full origin-top-left"
+          style={
+            zoomed
+              ? { transform: `translate(${zoom.x * 100}%, ${zoom.y * 100}%) scale(${zoom.s})`, willChange: "transform" }
+              : undefined
+          }
+        >
+          <VideoTrack
+            trackRef={trackRef}
+            className={cn(
+              "h-full w-full",
+              isScreen || variant === "stage" || isFullscreen ? "object-contain" : "object-cover",
+              participant.isLocal && !isScreen && "-scale-x-100",
+            )}
+          />
+        </div>
       ) : (
         <span
           aria-hidden
           className={cn(
             "flex items-center justify-center rounded-full bg-white/10 font-semibold text-white/85",
-            isStage ? "size-24 text-[2rem]" : "size-16 text-[1.375rem]",
+            isStage ? "size-24 text-[2rem]" : isMini ? "size-11 text-[1rem]" : "size-16 text-[1.375rem]",
           )}
         >
           {initials(name)}
         </span>
       )}
+
+      {/* Zoom do destaque: −, a porcentagem (clique volta a 100%) e +. */}
+      {showZoomBar ? (
+        <div
+          role="group"
+          aria-label="Zoom"
+          onDoubleClick={(event) => event.stopPropagation()}
+          className={cn(
+            "absolute top-3 z-10 flex items-center gap-0.5 rounded-lg bg-black/70 p-0.5 text-white backdrop-blur-sm transition-[opacity,transform] duration-200",
+            zoomLeft ? "left-3" : "right-3",
+            chromeHidden && "pointer-events-none -translate-y-1 opacity-0",
+          )}
+        >
+          <button
+            type="button"
+            aria-label="Afastar"
+            title="Afastar (roda do mouse)"
+            disabled={!zoomed}
+            onClick={(event) => {
+              event.stopPropagation();
+              zoomBy(1 / 1.25);
+            }}
+            className="flex size-7 items-center justify-center rounded-md transition-colors hover:bg-white/15 disabled:opacity-40"
+          >
+            <ZoomOut size={15} strokeWidth={2} aria-hidden />
+          </button>
+          <button
+            type="button"
+            aria-label={zoomed ? `Zoom em ${Math.round(zoom.s * 100)}%. Voltar a 100%` : "Zoom em 100%"}
+            title={zoomed ? "Voltar a 100%" : "Role a roda do mouse sobre a tela para aproximar"}
+            onClick={(event) => {
+              event.stopPropagation();
+              setZoom(NO_ZOOM);
+            }}
+            className="h-7 min-w-[3.25rem] rounded-md px-1.5 text-[0.75rem] font-semibold tabular-nums transition-colors hover:bg-white/15"
+          >
+            {Math.round(zoom.s * 100)}%
+          </button>
+          <button
+            type="button"
+            aria-label="Aproximar"
+            title="Aproximar (roda do mouse)"
+            disabled={zoom.s >= ZOOM_MAX}
+            onClick={(event) => {
+              event.stopPropagation();
+              zoomBy(1.25);
+            }}
+            className="flex size-7 items-center justify-center rounded-md transition-colors hover:bg-white/15 disabled:opacity-40"
+          >
+            <ZoomIn size={15} strokeWidth={2} aria-hidden />
+          </button>
+        </div>
+      ) : null}
 
       {controlling && rs.phase === "active" ? (
         <>
@@ -2555,8 +3150,10 @@ function Tile({
           className={cn(
             "pointer-events-none absolute flex max-w-[calc(100%-4.5rem)] items-center gap-1.5 bg-black/70 font-semibold text-white transition-[opacity,transform] duration-200",
             isStage
-              ? "bottom-4 left-4 rounded-lg py-1.5 pr-3 pl-2.5 text-[0.9375rem]"
-              : "bottom-2 left-2 rounded-md px-2 py-0.5 text-[0.8125rem]",
+              ? cn("bottom-4 rounded-lg py-1.5 pr-3 pl-2.5 text-[0.9375rem]", labelRight ? "right-4" : "left-4")
+              : isMini
+                ? "bottom-1.5 left-1.5 max-w-[calc(100%-3rem)] rounded px-1.5 py-px text-[0.6875rem]"
+                : "bottom-2 left-2 rounded-md px-2 py-0.5 text-[0.8125rem]",
             chromeHidden && "translate-y-1 opacity-0",
           )}
         >
@@ -2600,7 +3197,7 @@ function Tile({
         </div>
       ) : null}
 
-      {/* Na grade, o "···" abre o mesmo menu do botão direito. */}
+      {/* Na grade, o "···" abre o mesmo menu do botão direito; na miniatura, só com o mouse em cima. */}
       {!isStage && !controlling ? (
         <button
           type="button"
@@ -2612,9 +3209,14 @@ function Tile({
             setMenu({ x: r.left, y: r.bottom + 4 });
           }}
           onDoubleClick={(event) => event.stopPropagation()}
-          className="absolute right-2 bottom-2 flex h-6 w-8 items-center justify-center rounded-md bg-black/70 text-white transition-colors hover:bg-black/90"
+          className={cn(
+            "absolute flex items-center justify-center rounded-md bg-black/70 text-white transition-[background-color,opacity] hover:bg-black/90",
+            isMini
+              ? "right-1.5 bottom-1.5 h-5 w-7 opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+              : "right-2 bottom-2 h-6 w-8",
+          )}
         >
-          <MoreHorizontal size={16} strokeWidth={2} aria-hidden />
+          <MoreHorizontal size={isMini ? 14 : 16} strokeWidth={2} aria-hidden />
         </button>
       ) : null}
 
@@ -2642,7 +3244,7 @@ function Tile({
                     label: "Sair da transmissão",
                     icon: <EyeOff size={14} strokeWidth={1.75} aria-hidden />,
                     onSelect: () => {
-                      if (isFullscreen) onToggleFullscreen(ref.current);
+                      if (ownFullscreen) onToggleFullscreen(ref.current);
                       leftShares.leave(participant.identity);
                     },
                   }
@@ -2692,8 +3294,15 @@ function Tile({
             {
               label: isFullscreen ? "Sair da tela cheia" : "Tela cheia",
               icon: <Maximize2 size={14} strokeWidth={1.75} aria-hidden />,
-              onSelect: () => onToggleFullscreen(ref.current),
+              onSelect: () => (ownFullscreen ? onToggleFullscreen(ref.current) : onStageFullscreen(key)),
             },
+            zoomable && zoomed
+              ? {
+                  label: "Voltar o zoom a 100%",
+                  icon: <ZoomOut size={14} strokeWidth={1.75} aria-hidden />,
+                  onSelect: () => setZoom(NO_ZOOM),
+                }
+              : null,
             hasVideo
               ? {
                   label: "Estatísticas do fluxo",
