@@ -17,7 +17,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   formatBytes,
   isEmojiOnly,
@@ -93,8 +93,11 @@ type View = { kind: "chat" } | { kind: "archives" } | { kind: "archive"; summary
  * O histórico (`useChat`) e o rascunho moram no palco, que fica montado a
  * sala inteira. Se morassem aqui, fechar o painel desmontaria o hook e levaria
  * junto as mensagens já recebidas e as que chegassem com ele fechado.
+ *
+ * `memo`: a sala se redesenha por qualquer coisa (mouse, entrada, saída), e a
+ * conversa inteira não pode ir junto.
  */
-export function ChatSidebar({
+export const ChatSidebar = memo(function ChatSidebar({
   isOpen,
   onClose,
   inviteUrl,
@@ -502,7 +505,7 @@ export function ChatSidebar({
       {viewer ? <ImageViewer url={viewer.url} name={viewer.name} onClose={() => setViewer(null)} /> : null}
     </aside>
   );
-}
+});
 
 /**
  * As mensagens em linhas pautadas. No chat da sala, quem mandou pode apagar a
@@ -1012,14 +1015,28 @@ function StoredAttachment({
     [attachment, loadFile, name],
   );
 
+  // Só quando a imagem chega perto da tela: uma conversa longa não baixa tudo de uma vez.
+  const ref = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    if (kind === "image") void load(false);
+    const el = ref.current;
+    if (kind !== "image" || !el) return;
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (!entry.isIntersecting) return;
+        observer.disconnect();
+        void load(false);
+      },
+      { rootMargin: "600px 0px" },
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
   }, [kind, load]);
 
   // Imagem, vídeo e áudio carregados viram o anexo de sempre (com player).
   if (file && kind !== "file") return <Attachment file={file} onOpenImage={onOpenImage} />;
   return (
     <button
+      ref={ref}
       type="button"
       onClick={() => (file ? saveBlob(file, name) : void load(kind === "file"))}
       disabled={state === "loading"}

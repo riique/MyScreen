@@ -15,6 +15,7 @@ import { appImage } from "./icons";
 import { APP_ORIGIN, DEV_SERVER_URL, isAppUrl } from "./security";
 import { getSettings } from "./settings";
 import { hwndOf, pinNative, unpinNative } from "./topmost";
+import { readWindowState, rememberWindow } from "./windowState";
 
 /** Altura da barra superior (e dos botões de janela sobrepostos). */
 export const TITLE_BAR_HEIGHT = 48;
@@ -67,13 +68,18 @@ export function getMainWindow(): BrowserWindow | null {
   return mainWindow && !mainWindow.isDestroyed() ? mainWindow : null;
 }
 
-export function createMainWindow(): BrowserWindow {
+const MIN_SIZE = { width: 900, height: 600 };
+
+/** `hidden`: volta direto para a bandeja (atualização feita com o app escondido). */
+export function createMainWindow({ hidden = false }: { hidden?: boolean } = {}): BrowserWindow {
   const c = skinColors ?? COLORS[effectiveTheme];
+  const saved = readWindowState(MIN_SIZE);
   const win = new BrowserWindow({
     width: 1320,
     height: 840,
-    minWidth: 900,
-    minHeight: 600,
+    ...saved.bounds,
+    minWidth: MIN_SIZE.width,
+    minHeight: MIN_SIZE.height,
     show: false,
     title: "MyScreen",
     icon: appImage(256),
@@ -87,8 +93,24 @@ export function createMainWindow(): BrowserWindow {
       autoplayPolicy: "no-user-gesture-required",
     }),
   });
-  win.once("ready-to-show", () => win.show());
+  win.once("ready-to-show", () => {
+    if (saved.maximized && hidden) win.once("show", () => win.maximize());
+    if (hidden) return;
+    if (saved.maximized) win.maximize();
+    win.show();
+  });
+  rememberWindow(win);
   win.on("focus", () => win.flashFrame(false));
+  // Com `backgroundThrottling` desligado o `document.hidden` nunca muda: quem
+  // conta à página que ela sumiu da vista (e pode parar de enfeitar) somos nós.
+  const tellVisible = () => {
+    if (!win.isDestroyed()) win.webContents.send("app:visible", win.isVisible() && !win.isMinimized());
+  };
+  win.on("show", tellVisible);
+  win.on("hide", tellVisible);
+  win.on("minimize", tellVisible);
+  win.on("restore", tellVisible);
+  win.webContents.on("did-finish-load", tellVisible);
   void win.loadURL(pageUrl());
   mainWindow = win;
   win.on("closed", () => {

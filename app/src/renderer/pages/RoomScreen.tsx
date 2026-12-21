@@ -162,8 +162,15 @@ export function RoomScreen({ roomId, onLeave }: { roomId: string; onLeave: () =>
     return () => clearInterval(id);
   }, [Boolean(session), refreshToken]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // O que a pessoa liga, desliga ou troca na chamada: se a conexão cair de vez,
+  // a volta é com o microfone e a câmera como estavam, não como no lobby.
+  const rememberMedia = useCallback((patch: Partial<Session["media"]>) => {
+    setSession((cur) => (cur ? { ...cur, media: { ...cur.media, ...patch } } : cur));
+  }, []);
+
   const reconnect = useCallback(async () => {
     await refreshToken();
+    setMediaPrefs(await readMediaPrefs());
     setGeneration((g) => g + 1);
   }, [refreshToken]);
 
@@ -180,6 +187,7 @@ export function RoomScreen({ roomId, onLeave }: { roomId: string; onLeave: () =>
           initialAudioDeviceId={session.media.audioDeviceId}
           initialVideoDeviceId={session.media.videoDeviceId}
           mediaPrefs={mediaPrefs ?? undefined}
+          onMediaChange={rememberMedia}
           onLeave={onLeave}
           onReconnect={() => void reconnect()}
         />

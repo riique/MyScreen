@@ -2,6 +2,7 @@ import type { ReceivedChatMessage } from "@livekit/components-react";
 import { RoomEvent, type Room } from "livekit-client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ChatArchiveSummary, StoredChatMessage } from "@shared/ipc";
+import { SizedCache } from "@/lib/sizedCache";
 
 /** Um anexo na tela: o `File` que chegou pela sala, ou um id do histórico no servidor. */
 export interface ChatAttachment {
@@ -28,6 +29,9 @@ export type ChatSend = (
   message: string,
   options?: { attachments?: File[]; attributes?: Record<string, string> },
 ) => Promise<unknown>;
+
+/** Anexos do histórico guardados na memória; além disso, baixa de novo se precisar. */
+const MAX_FILE_CACHE_BYTES = 64 * 1024 * 1024;
 
 /** Aviso na sala: "apaguei a mensagem X". Cada um tira da própria tela. */
 const DELETE_TOPIC = "myscreen.chat.delete";
@@ -78,7 +82,7 @@ export function useRoomChat({
   const [archiveVersion, setArchiveVersion] = useState(0);
   const tokenRef = useRef(roomToken);
   tokenRef.current = roomToken;
-  const fileCache = useRef(new Map<string, Promise<Blob>>());
+  const fileCache = useRef(new SizedCache<string, Promise<Blob>>(MAX_FILE_CACHE_BYTES));
 
   useEffect(() => {
     let alive = true;
@@ -213,7 +217,7 @@ export function useRoomChat({
           return new Blob([r.data as Uint8Array<ArrayBuffer>], { type: a.type });
         });
         p.catch(() => fileCache.current.delete(id));
-        fileCache.current.set(id, p);
+        fileCache.current.set(id, p, a.size);
       }
       return p;
     },

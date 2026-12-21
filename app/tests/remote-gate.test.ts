@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { RemoteGate, type GateDeps, type HostShare, type InjectCommand, type UnattendedVerifier } from "../src/main/remoteGate";
+import { AUTH_GLOBAL_FREE, RemoteGate, type GateDeps, type HostShare, type InjectCommand, type UnattendedVerifier } from "../src/main/remoteGate";
 import type { Rect } from "@shared/remote/geometry";
 
 import {
@@ -510,5 +510,40 @@ describe("dois cursores", () => {
       { px: display.x + display.w - 1, py: display.h - 1, click: true },
       { px: display.x + display.w - 1, py: display.h - 1, click: false },
     ]);
+  });
+});
+
+describe("limite geral do acesso direto", () => {
+  const attempt = (t: ReturnType<typeof setup>, n: number) => {
+    const peer = { identity: `Intruso-${n}`, sid: `PA_${n}`, name: "Intruso" };
+    const from = t.sent.length;
+    t.gate.handleCtl(peer, { t: "auth-request", v: 1, reqId: REQ });
+    t.gate.handleCtl(peer, { t: "auth-response", reqId: REQ, proof: "errada" });
+    const deny = t.sent.slice(from).map((s) => s.msg).find((m) => m.t === "deny");
+    return deny?.t === "deny" ? deny.reason : null;
+  };
+
+  it("trocar de identidade não dá tentativas sem fim", () => {
+    const t = setup();
+    t.world.unattended = { salt: "s", verify: () => false };
+    const reasons = Array.from({ length: 200 }, (_, i) => attempt(t, i));
+    expect(reasons.filter((r) => r === "bad-password")).toHaveLength(AUTH_GLOBAL_FREE);
+    expect(reasons.filter((r) => r === "cooldown")).toHaveLength(200 - AUTH_GLOBAL_FREE);
+  });
+
+  it("a espera passa, e acertar a senha zera a conta", () => {
+    const t = setup();
+    let right = false;
+    t.world.unattended = { salt: "s", verify: () => right };
+    for (let i = 0; i < AUTH_GLOBAL_FREE; i++) attempt(t, i);
+    expect(attempt(t, 50)).toBe("cooldown");
+    t.advance(30_000);
+    right = true;
+    expect(attempt(t, 51)).toBeNull();
+    expect(t.gate.active?.direct).toBe(true);
+    t.gate.end("user");
+    right = false;
+    expect(attempt(t, 52)).toBe("bad-password");
+    expect(attempt(t, 53)).toBe("bad-password");
   });
 });

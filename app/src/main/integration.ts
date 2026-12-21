@@ -1,7 +1,8 @@
 import path from "node:path";
 import { app, globalShortcut, Menu, Notification, Tray } from "electron";
-import type { RoomState, ShortcutAction } from "../shared/ipc";
+import type { RoomState } from "../shared/ipc";
 import { parseDeepLink } from "../shared/room";
+import { SHORTCUT_ACTIONS, type Shortcuts } from "../shared/shortcuts";
 import { appImage, glyphImage } from "./icons";
 import { onRemoteSession, remoteSessionActive, stopRemoteControl } from "./remote";
 import { getSettings } from "./settings";
@@ -109,36 +110,46 @@ export function destroyTray(): void {
 
 // ---------------------------------------------------------------- atalhos
 
-const SHORTCUTS: Record<ShortcutAction, string> = {
-  mic: "CommandOrControl+Shift+M",
-  cam: "CommandOrControl+Shift+V",
-  "stop-share": "CommandOrControl+Shift+S",
-};
-
 let shortcutsOn = false;
+/** O que este app registrou de fato: só isso é devolvido ao sair da sala. */
+let registered: string[] = [];
+
+function releaseShortcuts(): void {
+  for (const accel of registered) globalShortcut.unregister(accel);
+  registered = [];
+  shortcutsOn = false;
+}
 
 function syncShortcuts(): void {
-  const want = roomState.inRoom && getSettings().shortcutsEnabled;
+  const { shortcutsEnabled, shortcuts } = getSettings();
+  const want = roomState.inRoom && shortcutsEnabled;
   if (want === shortcutsOn) return;
-  if (want) {
-    for (const [action, accel] of Object.entries(SHORTCUTS) as [ShortcutAction, string][]) {
-      // Outro programa pode já ter o atalho: falha calada, os outros seguem.
-      const ok = globalShortcut.register(accel, () => send("room:shortcut", action));
-      if (!ok) console.warn(`Atalho ocupado por outro programa: ${accel}`);
-    }
-  } else {
-    for (const accel of Object.values(SHORTCUTS)) globalShortcut.unregister(accel);
+  if (!want) return releaseShortcuts();
+  for (const action of SHORTCUT_ACTIONS) {
+    const accel = shortcuts[action];
+    if (!accel) continue;
+    // Outro programa pode já ter o atalho: os outros seguem.
+    if (globalShortcut.register(accel, () => send("room:shortcut", action))) registered.push(accel);
+    else console.warn(`Atalho ocupado por outro programa: ${accel}`);
   }
-  shortcutsOn = want;
+  shortcutsOn = true;
 }
 
 export function refreshShortcuts(): void {
   // Força reavaliação quando a configuração muda.
-  if (shortcutsOn) {
-    for (const accel of Object.values(SHORTCUTS)) globalShortcut.unregister(accel);
-    shortcutsOn = false;
-  }
+  releaseShortcuts();
   syncShortcuts();
+}
+
+/** Uma combinação nova que outro programa já tem; null se todas estão livres. */
+export function busyShortcut(next: Shortcuts, current: Shortcuts): string | null {
+  for (const action of SHORTCUT_ACTIONS) {
+    const accel = next[action];
+    if (!accel || SHORTCUT_ACTIONS.some((a) => current[a] === accel)) continue;
+    if (!globalShortcut.register(accel, () => {})) return accel;
+    globalShortcut.unregister(accel);
+  }
+  return null;
 }
 
 // ---------------------------------------------------------------- miniatura

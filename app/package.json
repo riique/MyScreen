@@ -1,7 +1,7 @@
 {
   "name": "myscreen-desktop",
   "productName": "MyScreen",
-  "version": "1.9.11",
+  "version": "1.10.0",
   "description": "MyScreen para Windows: tela, som do sistema e câmera na mesma sala.",
   "author": "MyScreen",
   "license": "MIT",
@@ -19,6 +19,7 @@
     "test:native": "cargo test --release --lib --bins --manifest-path native/Cargo.toml",
     "check": "npm run typecheck && npm run test && npm run test:native",
     "test:e2e": "node tests/e2e/smoke.mjs",
+    "test:startup": "node tests/e2e/startup.mjs",
     "publish:desktop": "powershell -ExecutionPolicy Bypass -File scripts/publish-desktop.ps1",
     "brand:sync": "node scripts/sync-brand.mjs"
   },
@@ -35,7 +36,7 @@
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.1.2",
     "clsx": "^2.1.1",
-    "electron": "44.7.0",
+    "electron": "44.13.3",
     "electron-builder": "^26.15.3",
     "esbuild": "^0.28.2",
     "livekit-client": "2.22.3",

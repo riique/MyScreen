@@ -6,8 +6,8 @@ import { cn } from "@/lib/utils";
 
 /**
  * Na doca, com a tela no ar: troca de monitor num clique, sem parar a
- * transmissão, e as travas — monitor travado é um que quem assiste não pode
- * escolher. "Fonte ou qualidade" abre o seletor completo (janelas, resolução,
+ * transmissão, e as travas — todo monitor começa travado; quem assiste só
+ * escolhe os que forem liberados aqui. "Fonte ou qualidade" abre o seletor completo (janelas, resolução,
  * FPS), também sem parar.
  */
 export function ShareScreensControl({
@@ -79,7 +79,7 @@ export function ShareScreensControl({
           <div className="border-b border-rule px-4 py-3">
             <p className="text-[0.875rem] font-semibold text-ink">Trocar a tela no ar</p>
             <p className="mt-0.5 text-[0.75rem] leading-[1.45] text-ink-3">
-              A transmissão continua. Quem assiste também pode trocar entre as telas destravadas.
+              A transmissão continua. Quem assiste só pode escolher as telas que você liberar no cadeado.
             </p>
           </div>
           {screens.length === 0 ? (
@@ -116,15 +116,15 @@ export function ShareScreensControl({
                       type="button"
                       onClick={() => onToggleLock(key)}
                       aria-pressed={isLocked}
-                      aria-label={isLocked ? `Destravar ${s.name}` : `Travar ${s.name}`}
+                      aria-label={isLocked ? `Liberar ${s.name} para quem assiste` : `Travar ${s.name}`}
                       title={
                         isLocked
-                          ? "Travada: quem assiste não pode trocar para esta tela. Clique para destravar."
-                          : "Travar: quem assiste não poderá trocar para esta tela."
+                          ? "Travada: só você pode pôr esta tela no ar. Clique para liberar a quem assiste."
+                          : "Liberada: quem assiste pode pôr esta tela no ar. Clique para travar."
                       }
                       className={cn(
                         "flex size-9 shrink-0 items-center justify-center transition-colors [border-radius:var(--radius-cell)]",
-                        isLocked ? "text-alert hover:bg-alert-wash" : "text-ink-3 hover:bg-band hover:text-ink",
+                        isLocked ? "text-ink-3 hover:bg-band hover:text-ink" : "text-warn hover:bg-band",
                       )}
                     >
                       {isLocked ? (

@@ -1,15 +1,25 @@
-import { app, dialog } from "electron";
-import { shutdownAudio } from "./audio";
+import { app, dialog, type BrowserWindow } from "electron";
+import { shutdownAudio, stopAudio } from "./audio";
 import { installDisplayMediaHandler } from "./capture";
-import { createTray, destroyTray, getRoomState, handleArgv, hintTray, registerProtocolClient } from "./integration";
+import {
+  createTray,
+  destroyTray,
+  getRoomState,
+  handleArgv,
+  hintTray,
+  registerProtocolClient,
+  setRoomState,
+} from "./integration";
 import { installPermissionHandlers, registerIpc } from "./ipc";
 import { inputHelperArgs, runInputHelper } from "./inputHelper";
+import { logRenderer, logsDir, startLog } from "./log";
 import { handleAppProtocol, registerSchemePrivileges } from "./protocol";
-import { closeAllRecordings } from "./recording";
+import { closeAllRecordings, closeOwnedBy } from "./recording";
 import { shutdownRemote, watchMainWindow } from "./remote";
 import { DEV_SERVER_URL } from "./security";
 import { startUpdater } from "./updater";
-import { createMainWindow, getMainWindow, installWindowPolicies, showMainWindow } from "./windows";
+import { createMainWindow, getMainWindow, installWindowPolicies, pageUrl, setSharing, showMainWindow } from "./windows";
+import { consumeHiddenStart } from "./windowState";
 
 /**
  * MyScreen para Windows — processo principal.
@@ -24,6 +34,67 @@ import { createMainWindow, getMainWindow, installWindowPolicies, showMainWindow 
 /** Saída de verdade em curso (menu da bandeja, atualização, desligar o PC). */
 let quitting = false;
 
+/** Quedas da interface neste intervalo: acima do limite, para de recarregar sozinho. */
+const CRASH_WINDOW_MS = 60_000;
+const CRASH_LIMIT = 3;
+
+/**
+ * A página da sala deixou de existir (queda ou recarga) sem se despedir: o que
+ * ela tinha ligado aqui não pode continuar — som do PC, "no ar", atalhos,
+ * gravação aberta.
+ */
+function forgetRoom(win: BrowserWindow): void {
+  setRoomState({ inRoom: false, micOn: false, camOn: false, sharing: false });
+  setSharing({
+    active: false,
+    kind: null,
+    sourceName: "",
+    displayId: null,
+    trackSid: null,
+    hideSelf: false,
+    hasSystemAudio: false,
+  });
+  stopAudio();
+  closeOwnedBy(win.webContents);
+}
+
+/** A interface caiu: recarrega em vez de deixar uma janela em branco. */
+function recoverFromCrashes(win: BrowserWindow): void {
+  let crashes: number[] = [];
+  win.webContents.on("did-start-navigation", (details) => {
+    if (details.isMainFrame && !details.isSameDocument) forgetRoom(win);
+  });
+  win.webContents.on("render-process-gone", (_event, details) => {
+    if (quitting || details.reason === "clean-exit") return;
+    console.error("A interface caiu:", details.reason, details.exitCode);
+    forgetRoom(win);
+    const now = Date.now();
+    crashes = [...crashes.filter((t) => now - t < CRASH_WINDOW_MS), now];
+    if (crashes.length < CRASH_LIMIT) {
+      setTimeout(() => {
+        if (!win.isDestroyed()) void win.loadURL(pageUrl());
+      }, 300);
+      return;
+    }
+    crashes = [];
+    void dialog
+      .showMessageBox({
+        type: "error",
+        title: "MyScreen",
+        message: "O MyScreen parou várias vezes seguidas.",
+        detail: `Os detalhes ficaram em ${logsDir()}.`,
+        buttons: ["Tentar de novo", "Sair"],
+        defaultId: 0,
+        cancelId: 0,
+      })
+      .then(({ response }) => {
+        if (response === 1) app.quit();
+        else if (!win.isDestroyed()) void win.loadURL(pageUrl());
+      });
+  });
+  win.on("unresponsive", () => console.warn("A interface parou de responder."));
+}
+
 const inputHelper = inputHelperArgs(process.argv);
 
 if (inputHelper) {
@@ -32,6 +103,7 @@ if (inputHelper) {
 } else if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
+  startLog();
   app.setAppUserModelId("com.myscreen.desktop");
   registerSchemePrivileges();
   // O Chromium usa o Windows Graphics Capture quando disponível (60 FPS
@@ -43,8 +115,13 @@ if (inputHelper) {
   app.commandLine.appendSwitch("disable-features", "MediaFoundationD3D11VideoCapture");
 
   app.on("second-instance", (_event, argv) => {
-    showMainWindow();
-    handleArgv(argv);
+    void app.whenReady().then(() => {
+      showMainWindow();
+      handleArgv(argv);
+    });
+  });
+  app.on("child-process-gone", (_event, details) => {
+    if (details.reason !== "clean-exit") console.error("Processo auxiliar caiu:", details.type, details.reason, details.exitCode);
   });
 
   app.whenReady().then(() => {
@@ -55,7 +132,9 @@ if (inputHelper) {
     registerIpc();
     registerProtocolClient();
 
-    const win = createMainWindow();
+    const win = createMainWindow({ hidden: consumeHiddenStart() });
+    logRenderer(win.webContents);
+    recoverFromCrashes(win);
     watchMainWindow(win);
     win.on("close", (event) => {
       if (quitting) return;

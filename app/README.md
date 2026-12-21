@@ -80,11 +80,12 @@ npm run dev            # Vite + Electron com recarga
 npm run check          # tipos + Vitest + cargo test
 npm run build && npm run test:e2e   # ponta a ponta no app real (não toca o servidor;
                                     # controle remoto em dry-run, sem mexer no mouse)
+npm run build && npm run test:startup  # abre, derruba a interface e confere a volta (roda no CI)
 npm run dist           # instalador → release/MyScreen-Setup-<versão>.exe
 npm run publish:desktop  # à mão: dist + envio por SSH (ver server/README.md)
 ```
 
-**Release:** suba a versão em `package.json` e dê push no `master`. O GitHub Actions testa, gera o
+**Release:** suba a versão em `package.json` e dê push no `main`. O GitHub Actions testa, gera o
 instalador e cria a release; o servidor puxa a versão nova para o feed em até 3 minutos e o app
 de quem usa atualiza sozinho ([server/README.md](server/README.md#3-publicar-uma-versão)).
 
@@ -97,7 +98,9 @@ pode ser trocado em **Configurações → Servidor** (https, ou http só para lo
 CSP por cabeçalho e proteção contra path traversal; permissões só para a origem do app; navegação
 bloqueada e links externos só para o servidor configurado; todo IPC valida remetente e tipos;
 senha de sala só na memória; fuses do Electron (`RunAsNode`, `NODE_OPTIONS` e `--inspect`
-desligados, integridade do asar ligada).
+desligados, integridade do asar ligada); atualização só com o sha512 que a release oficial do
+GitHub publicou, seja qual for o servidor; registros de erro só neste PC
+(`%APPDATA%\MyScreen\logs`), sem tokens nem senhas.
 
 ## Pendências conhecidas
 

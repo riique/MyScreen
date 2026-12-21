@@ -1,4 +1,5 @@
 import type { MediaPrefs } from "./media";
+import type { Shortcuts } from "./shortcuts";
 
 /**
  * Contrato entre o renderer e o processo principal. O preload expõe
@@ -67,6 +68,8 @@ export type ThemeBarColors = { bar: string; ink: string; paper: string };
 export interface AppSettings {
   serverUrl: string;
   shortcutsEnabled: boolean;
+  /** A combinação de cada atalho global ("" = desligado). */
+  shortcuts: Shortcuts;
   /** Último nome usado para entrar numa sala; pré-preenche o próximo. */
   nickname: string;
   /** Baixa sozinho quando há versão nova; desligado, espera o botão "Baixar". */
@@ -82,7 +85,10 @@ export interface AppSettings {
 }
 
 /** `media` também vai em pedaços: o main mescla com o que já está salvo. */
-export type AppSettingsPatch = Partial<Omit<AppSettings, "media">> & { media?: Partial<MediaPrefs> };
+export type AppSettingsPatch = Partial<Omit<AppSettings, "media" | "shortcuts">> & {
+  media?: Partial<MediaPrefs>;
+  shortcuts?: Partial<Shortcuts>;
+};
 
 /** Um áudio da pasta do servidor que pode ser tocado na chamada. */
 export interface SoundInfo {
@@ -233,6 +239,10 @@ export interface DesktopBridge {
     openExternal(url: string): void;
     /** Link clicado no chat: qualquer http(s), no navegador padrão. */
     openLink(url: string): void;
+    /** Abre no Explorer a pasta dos registros de erro deste PC. */
+    openLogs(): void;
+    /** A janela está à vista (false: na bandeja ou minimizada). */
+    onVisible(cb: (visible: boolean) => void): () => void;
   };
   settings: {
     get(): Promise<AppSettings>;
@@ -349,6 +359,8 @@ export interface DesktopBridge {
     close(id: string): Promise<string | null>;
     /** Mostra o arquivo no Explorer, ou abre a pasta das gravações. */
     reveal(file: string | null): void;
+    /** O arquivo parou de ser gravado (disco cheio, pasta sumiu). */
+    onFailed(cb: (id: string, message: string) => void): () => void;
   };
   updates: {
     status(): Promise<UpdateStatus>;

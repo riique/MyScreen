@@ -12,6 +12,8 @@ files:
   - package.json
   - "!**/*.map"
 asar: true
+# O app só fala português; o inglês é a reserva do Chromium. Os outros ~50 idiomas eram 45 MB.
+electronLanguages: [pt-BR, en-US]
 # O addon nativo não carrega de dentro do asar: vai em resources/native.
 extraResources:
   - from: native/myscreen-native.node

@@ -25,6 +25,7 @@ import {
   RemoteTrackPublication,
   RoomEvent,
   Track,
+  VideoPreset,
   VideoPresets,
   VideoQuality,
   supportsAudioOutputSelection,
@@ -35,16 +36,18 @@ import {
   type ScreenShareCaptureOptions,
   type TrackPublishOptions,
 } from "livekit-client";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { AudioCapabilities, CaptureSource, SystemAudioMode } from "@shared/ipc";
 import {
   CAMERA_BITRATE,
   DEFAULT_MEDIA_PREFS,
   RESOLUTION,
   SCREEN_BITRATE,
+  SCREEN_LOW_LAYER,
   nextAudioOutput,
   screenBitrate,
   type MediaPrefs,
+  type ScreenResolution,
 } from "@shared/media";
 import { ATTR_UAC, ATTR_UNATTENDED, ATTR_VERSION, RC_VERSION } from "@shared/remote/protocol";
 import {
@@ -86,10 +89,10 @@ import { useRecording } from "./recording/useRecording";
 import { writeMediaPrefs } from "@/lib/storage";
 import {
   readCapture,
-  readScreenLocks,
+  readOpenScreens,
   readSystemAudio,
   writeCapture,
-  writeScreenLocks,
+  writeOpenScreens,
   writeSystemAudio,
   type CaptureSettings,
   type SystemAudioPrefs,
@@ -118,6 +121,8 @@ import {
   type Zoom,
 } from "@/lib/stageLayout";
 import { probeEncoders } from "@/lib/codecProbe";
+import { VideoDemand, wantForWidth, type Want } from "@/lib/videoDemand";
+import { useWindowVisible } from "@/lib/windowVisible";
 import { chooseScreenCodec, isSvcCodec } from "@shared/codec";
 import { usePlatform } from "@/platform";
 import {
@@ -177,9 +182,40 @@ export interface ConferenceRoomProps {
   initialVideoDeviceId?: string;
   /** Aprimoramentos do microfone e saída de áudio salvos da última vez. */
   mediaPrefs?: MediaPrefs;
+  /** A pessoa mudou microfone ou câmera na chamada: é assim que ela volta se a conexão cair. */
+  onMediaChange?: (patch: MediaIntent) => void;
   onLeave: () => void;
   onReconnect: () => void;
 }
+
+type MediaIntent = {
+  audioEnabled?: boolean;
+  videoEnabled?: boolean;
+  audioDeviceId?: string;
+  videoDeviceId?: string;
+};
+
+/**
+ * O que faz a sala se redesenhar: tudo que muda a lista de quadros, menos quem
+ * está falando e a qualidade da rede. Esses mudam várias vezes por segundo, e
+ * quem os mostra (o quadro, a barra) já escuta por conta própria.
+ */
+const ROOM_UPDATES: RoomEvent[] = [
+  RoomEvent.ParticipantPermissionsChanged,
+  RoomEvent.ParticipantMetadataChanged,
+  RoomEvent.ParticipantNameChanged,
+  RoomEvent.ParticipantAttributesChanged,
+  RoomEvent.TrackMuted,
+  RoomEvent.TrackUnmuted,
+  RoomEvent.TrackPublished,
+  RoomEvent.TrackUnpublished,
+  RoomEvent.TrackStreamStateChanged,
+  RoomEvent.TrackSubscriptionFailed,
+  RoomEvent.TrackSubscriptionPermissionChanged,
+  RoomEvent.TrackSubscriptionStatusChanged,
+  RoomEvent.LocalTrackPublished,
+  RoomEvent.LocalTrackUnpublished,
+];
 
 /**
  * A sala é uma folha com um instrumento montado nela: papel pautado em volta,
@@ -194,6 +230,7 @@ export function ConferenceRoom({
   initialAudioDeviceId,
   initialVideoDeviceId,
   mediaPrefs = DEFAULT_MEDIA_PREFS,
+  onMediaChange,
   onLeave,
   onReconnect,
 }: ConferenceRoomProps) {
@@ -244,8 +281,9 @@ export function ConferenceRoom({
         onConnected={() => setFatalError(null)}
         onDisconnected={handleOnDisconnected}
         options={{
-          // Sem adaptiveStream: a assinatura fica sempre na camada mais alta, e
-          // redimensionar a janela não troca a resolução recebida.
+          // Sem adaptiveStream: ele mede o <video> da página, e aqui o mesmo
+          // vídeo também vive em janelas separadas e na gravação. Quem escolhe a
+          // camada de cada um é o `VideoDemand`.
           adaptiveStream: false,
           dynacast: true,
           webAudioMix: true,
@@ -275,6 +313,7 @@ export function ConferenceRoom({
           roomId={roomId}
           token={token}
           onLeave={leave}
+          onMediaChange={onMediaChange}
           mediaPrefs={mediaPrefs}
           initialAudioDeviceId={initialAudioDeviceId}
           initialVideoDeviceId={initialVideoDeviceId}
@@ -314,6 +353,7 @@ export function ConferenceStage({
   roomId,
   token,
   onLeave,
+  onMediaChange,
   mediaPrefs,
   initialAudioDeviceId,
   initialVideoDeviceId,
@@ -321,6 +361,7 @@ export function ConferenceStage({
   roomId: string;
   token: string;
   onLeave: () => void;
+  onMediaChange?: (patch: MediaIntent) => void;
   mediaPrefs: MediaPrefs;
   initialAudioDeviceId?: string;
   initialVideoDeviceId?: string;
@@ -334,13 +375,15 @@ export function ConferenceStage({
     isScreenShareEnabled: isScreenSharing,
   } = useLocalParticipant();
   const connectionState = useConnectionState();
+  const onMediaChangeRef = useRef(onMediaChange);
+  onMediaChangeRef.current = onMediaChange;
 
   const [settings, setSettings] = useState<MediaSettings>(() => {
     const prefs = readCapture();
     return {
       screenFps: Number(prefs.frameRate),
       screenResolution: prefs.resolution,
-      screenContentType: "motion",
+      screenContentType: prefs.content === "text" ? "detail" : "motion",
       systemAudio: true,
       echoCancellation: mediaPrefs.echoCancellation,
       noiseSuppression: mediaPrefs.noiseSuppression,
@@ -361,7 +404,8 @@ export function ConferenceStage({
   // O que está no ar agora (para trocar de monitor sem parar) e os monitores do PC.
   const [sharedSource, setSharedSource] = useState<CaptureSource | null>(null);
   const [screens, setScreens] = useState<CaptureSource[]>([]);
-  const [lockedScreens, setLockedScreens] = useState<string[]>(readScreenLocks);
+  /** Monitores que quem assiste pode escolher; todos os outros ficam travados. */
+  const [openScreens, setOpenScreens] = useState<string[]>(readOpenScreens);
   const [switching, setSwitching] = useState(false);
   const switchingRef = useRef(false);
   const [audioCaps, setAudioCaps] = useState<AudioCapabilities | null>(null);
@@ -466,12 +510,37 @@ export function ConferenceStage({
       { source: Track.Source.Camera, withPlaceholder: true },
       { source: Track.Source.ScreenShare, withPlaceholder: false },
     ],
-    { onlySubscribed: false },
+    { onlySubscribed: false, updateOnlyOn: ROOM_UPDATES },
   );
 
   const screenShareRefs = tracks.filter(isTrackReference).filter((t) => t.source === Track.Source.ScreenShare);
   const cameraTiles = tracks.filter((t) => t.source === Track.Source.Camera);
   const cameraRefs = cameraTiles.filter(isTrackReference);
+
+  /* A qualidade pedida ao servidor para cada vídeo: a alta só para o que está
+     grande na tela, em janela separada ou sendo gravado. */
+  const demand = useMemo(
+    () =>
+      new VideoDemand((key, want) => {
+        const cut = key.lastIndexOf(":");
+        const publication = room.remoteParticipants
+          .get(key.slice(0, cut))
+          ?.getTrackPublication(key.slice(cut + 1) as Track.Source);
+        if (publication instanceof RemoteTrackPublication) {
+          publication.setVideoQuality(want === "high" ? VideoQuality.HIGH : VideoQuality.LOW);
+        }
+      }),
+    [room],
+  );
+  useEffect(() => () => demand.dispose(), [demand]);
+  const recordingKeys = recording.recordings.map((r) => r.key).join("|");
+  useEffect(() => {
+    const keys = recordingKeys ? recordingKeys.split("|") : [];
+    for (const key of keys) demand.set(key, "recording", "high");
+    return () => {
+      for (const key of keys) demand.set(key, "recording", null);
+    };
+  }, [demand, recordingKeys]);
 
   const loadDevices = useCallback(async () => {
     try {
@@ -598,18 +667,13 @@ export function ConferenceStage({
     function onDevices() {
       void loadDevices();
     }
-    // Toda trilha de vídeo recebida fica presa na camada mais alta.
-    function pinHighQuality(publication: RemoteTrackPublication) {
-      if (publication.kind === Track.Kind.Video) publication.setVideoQuality(VideoQuality.HIGH);
+    // Vídeo novo nasce sem pedido de qualidade: recebe o que os quadros já pediram.
+    function askQuality(publication: RemoteTrackPublication, participant: RemoteParticipant) {
+      if (publication.kind === Track.Kind.Video) demand.refresh(`${participant.identity}:${publication.source}`);
     }
     function onSubscribed(track: RemoteTrack, publication: RemoteTrackPublication, participant: RemoteParticipant) {
-      pinHighQuality(publication);
+      askQuality(publication, participant);
       applySavedVolume(track, publication.source, participant);
-    }
-    for (const participant of room.remoteParticipants.values()) {
-      for (const publication of participant.trackPublications.values()) {
-        pinHighQuality(publication);
-      }
     }
 
     room
@@ -617,7 +681,7 @@ export function ConferenceStage({
       .on(RoomEvent.AudioPlaybackStatusChanged, onAudioPlayback)
       .on(RoomEvent.MediaDevicesChanged, onDevices)
       .on(RoomEvent.TrackSubscribed, onSubscribed)
-      .on(RoomEvent.TrackPublished, pinHighQuality);
+      .on(RoomEvent.TrackPublished, askQuality);
 
     return () => {
       room
@@ -625,9 +689,9 @@ export function ConferenceStage({
         .off(RoomEvent.AudioPlaybackStatusChanged, onAudioPlayback)
         .off(RoomEvent.MediaDevicesChanged, onDevices)
         .off(RoomEvent.TrackSubscribed, onSubscribed)
-        .off(RoomEvent.TrackPublished, pinHighQuality);
+        .off(RoomEvent.TrackPublished, askQuality);
     };
-  }, [room, loadDevices]);
+  }, [room, loadDevices, demand]);
 
   const toggleMic = useCallback(async () => {
     const current = settingsRef.current;
@@ -640,6 +704,7 @@ export function ConferenceStage({
         autoGainControl: current.autoGainControl,
       });
       writeMediaPrefs({ audioEnabled: next });
+      onMediaChangeRef.current?.({ audioEnabled: next });
     } catch (error) {
       console.error("Erro ao alternar microfone:", error);
       throw new Error(mediaFailure(error, "microfone"));
@@ -653,6 +718,7 @@ export function ConferenceStage({
         deviceId: settingsRef.current.videoInputId,
       });
       writeMediaPrefs({ videoEnabled: next });
+      onMediaChangeRef.current?.({ videoEnabled: next });
     } catch (error) {
       console.error("Erro ao alternar câmera:", error);
       throw new Error(mediaFailure(error, "câmera"));
@@ -731,18 +797,23 @@ export function ConferenceStage({
       const fps = Number(next.frameRate);
       const { width, height } = RESOLUTION[next.resolution];
       const fresh = await captureScreenTrack(platform, source.id, width, height, fps);
-      fresh.contentHint = "motion";
+      const degradation = degradationFor(next.content);
+      fresh.contentHint = next.content === "text" ? "detail" : "motion";
       const encoding = { maxBitrate: screenBitrate(next.resolution, fps), maxFramerate: fps, priority: "high" as const };
       // O LiveKit recalcula a codificação a partir destas opções ao trocar a trilha.
       const internal = track as unknown as { publishOptions?: TrackPublishOptions };
-      if (internal.publishOptions) internal.publishOptions.screenShareEncoding = encoding;
+      if (internal.publishOptions) {
+        internal.publishOptions.screenShareEncoding = encoding;
+        internal.publishOptions.screenShareSimulcastLayers = [screenLowPreset(next.resolution)];
+        internal.publishOptions.degradationPreference = degradation;
+      }
       try {
         await track.replaceTrack(fresh, { userProvidedTrack: false });
       } catch (error) {
         fresh.stop();
         throw error;
       }
-      await applySenderEncoding(track.sender, encoding);
+      await applySenderEncoding(track.sender, encoding, SCREEN_LOW_LAYER[next.resolution], degradation);
 
       const hasAudio = systemAudioRef.current !== null;
       const trackSid = publication?.trackSid ?? null;
@@ -786,7 +857,7 @@ export function ConferenceStage({
         ...settingsRef.current,
         screenFps: Number(next.frameRate),
         screenResolution: next.resolution,
-        screenContentType: "motion",
+        screenContentType: next.content === "text" ? "detail" : "motion",
         systemAudio: true,
       };
       settingsRef.current = merged;
@@ -831,10 +902,12 @@ export function ConferenceStage({
         ...(isSvcCodec(codec.codec)
           ? { scalabilityMode: "L1T3" as const, backupCodec: { codec: codec.backup ?? "vp8" } }
           : { backupCodec: false }),
-        // Uma camada só: quem assiste recebe sempre a tela inteira.
-        simulcast: false,
+        // H.264/VP8: a tela inteira e uma camada leve, para quem tem internet
+        // fraca (ou só vê a miniatura) não travar tentando receber a inteira.
+        simulcast: !isSvcCodec(codec.codec),
+        screenShareSimulcastLayers: [screenLowPreset(merged.screenResolution)],
         // Texto precisa de nitidez (cai a taxa); vídeo e jogo, de fluidez.
-        degradationPreference: merged.screenContentType === "detail" ? "maintain-resolution" : "maintain-framerate",
+        degradationPreference: degradationFor(next.content),
       };
       const captureOptions = (withAudio: boolean): ScreenShareCaptureOptions => ({
         // Som do sistema CRU: sem AEC, supressão ou AGC, que apagariam música e jogo.
@@ -944,9 +1017,9 @@ export function ConferenceStage({
   );
 
   const toggleScreenLock = useCallback((key: string) => {
-    setLockedScreens((current) => {
+    setOpenScreens((current) => {
       const next = current.includes(key) ? current.filter((k) => k !== key) : [...current, key];
-      writeScreenLocks(next);
+      writeOpenScreens(next);
       return next;
     });
   }, []);
@@ -962,10 +1035,10 @@ export function ConferenceStage({
         key: screenKey(s),
         name: s.name,
         detail: s.detail,
-        locked: lockedScreens.includes(screenKey(s)),
+        locked: !openScreens.includes(screenKey(s)),
       })),
     };
-  }, [isScreenSharing, sharedSource, screens, lockedScreens]);
+  }, [isScreenSharing, sharedSource, screens, openScreens]);
   const shareInfoRef = useRef(shareInfo);
   shareInfoRef.current = shareInfo;
 
@@ -1101,6 +1174,10 @@ export function ConferenceStage({
         audioInputId: next.audioInputId ?? "",
         videoInputId: next.videoInputId ?? "",
         audioOutputId: next.audioOutputId ?? "",
+      });
+      onMediaChangeRef.current?.({
+        audioDeviceId: next.audioInputId || undefined,
+        videoDeviceId: next.videoInputId || undefined,
       });
     },
     [localParticipant, room],
@@ -1436,8 +1513,10 @@ export function ConferenceStage({
       });
       video.srcObject = new MediaStream([track]);
       popouts.current.set(key, { win, video, track, tileKey: tKey });
+      demand.set(tKey, `popout:${key}`, "high");
+      win.addEventListener("pagehide", () => demand.set(tKey, `popout:${key}`, null));
     },
-    [reloadPopout],
+    [reloadPopout, demand],
   );
 
   useEffect(() => {
@@ -1448,7 +1527,11 @@ export function ConferenceStage({
       if (popout.win.closed || !tile || isLeftShare(tile)) {
         if (!popout.win.closed) popout.win.close();
         popouts.current.delete(key);
-      } else if (track && track !== popout.track) {
+        demand.set(popout.tileKey, `popout:${key}`, null);
+        continue;
+      }
+      demand.set(popout.tileKey, `popout:${key}`, "high");
+      if (track && track !== popout.track) {
         popout.video.srcObject = new MediaStream([track]);
         popout.track = track;
       }
@@ -1468,7 +1551,7 @@ export function ConferenceStage({
     };
   }, []);
 
-  const participants = useParticipants();
+  const participants = useParticipants({ updateOnlyOn: ROOM_UPDATES });
   const participantCount = participants.length;
 
   // Cada câmera e cada tela publicada na sala, de qualquer pessoa.
@@ -1528,6 +1611,7 @@ export function ConferenceStage({
 
   const closeShareDialog = useCallback(() => setIsShareDialogOpen(false), []);
   const closeRecordDialog = useCallback(() => setIsRecordOpen(false), []);
+  const openMediaSettings = useCallback(() => setIsSettingsOpen(true), []);
 
   const updateAudioPrefs = useCallback((patch: Partial<SystemAudioPrefs>) => {
     setAudioPrefs((prev) => {
@@ -1567,6 +1651,7 @@ export function ConferenceStage({
   );
 
   const tileProps: TileShared = {
+    demand,
     awake,
     stageFullscreen: callFullscreen,
     onStageFullscreen: fullscreenTile,
@@ -1792,7 +1877,7 @@ export function ConferenceStage({
                   <ShareScreensControl
                     screens={screens}
                     currentKey={sharedSource?.kind === "screen" ? screenKey(sharedSource) : null}
-                    locked={lockedScreens}
+                    locked={screens.map(screenKey).filter((k) => !openScreens.includes(k))}
                     busy={switching}
                     onOpen={() => void refreshScreens()}
                     onSwitch={(key) => void switchToScreen(key)}
@@ -1867,7 +1952,7 @@ export function ConferenceStage({
         <ChatSidebar
           isOpen
           inviteUrl={platform.inviteUrl(roomId)}
-          onOpenSettings={() => setIsSettingsOpen(true)}
+          onOpenSettings={openMediaSettings}
           chatMessages={roomChat.entries}
           send={roomChat.send}
           onDelete={roomChat.remove}
@@ -2044,19 +2129,33 @@ function firstVideoTrack(stream: MediaStream): MediaStreamTrack {
   return video;
 }
 
-/** Teto de taxa e de FPS da nova qualidade, direto no emissor (vale mesmo se o tamanho não mudou). */
+/** Rede ou CPU no limite: texto perde quadros e segue nítido; jogo perde nitidez e segue fluido. */
+function degradationFor(content: CaptureSettings["content"]): RTCDegradationPreference {
+  return content === "text" ? "maintain-resolution" : "maintain-framerate";
+}
+
+function screenLowPreset(resolution: ScreenResolution): VideoPreset {
+  const low = SCREEN_LOW_LAYER[resolution];
+  return new VideoPreset(low.width, low.height, low.bitrate, low.fps);
+}
+
+/** Taxa e FPS da nova qualidade, direto no emissor (vale mesmo se o tamanho não mudou). */
 async function applySenderEncoding(
   sender: RTCRtpSender | undefined,
   encoding: { maxBitrate: number; maxFramerate: number },
+  low: { bitrate: number; fps: number },
+  degradation: RTCDegradationPreference,
 ): Promise<void> {
   if (!sender) return;
   const params = sender.getParameters();
   if (!params.encodings?.length) return;
-  for (const e of params.encodings) {
-    if (e.active === false) continue;
-    e.maxBitrate = encoding.maxBitrate;
-    e.maxFramerate = encoding.maxFramerate;
-  }
+  // As camadas vêm da menor para a maior: a última é a tela inteira.
+  const top = params.encodings.length - 1;
+  params.encodings.forEach((e, i) => {
+    e.maxBitrate = i === top ? encoding.maxBitrate : low.bitrate;
+    e.maxFramerate = i === top ? encoding.maxFramerate : low.fps;
+  });
+  params.degradationPreference = degradation;
   try {
     await sender.setParameters(params);
   } catch (error) {
@@ -2368,6 +2467,8 @@ function StatsPicker({
 }
 
 type TileShared = {
+  /** Onde cada quadro pede a qualidade do próprio vídeo. */
+  demand: VideoDemand;
   /** O mouse está mexendo sobre a chamada: o nome no destaque aparece. */
   awake: boolean;
   /** Abre o painel de estatísticas medindo este quadro. */
@@ -2792,6 +2893,7 @@ function Tile({
   trackRef,
   variant,
   onActivate,
+  demand,
   awake,
   onStats,
   pinnedKeys,
@@ -2841,6 +2943,26 @@ function Tile({
   const canLeave = isScreen && !participant.isLocal;
   const isLeft = canLeave && leftShares.left.has(participant.identity);
   const hasVideo = isTrackReference(trackRef) && !videoMuted && !isLeft;
+
+  // Miniatura, quadro pequeno ou janela escondida: a camada leve basta.
+  const windowVisible = useWindowVisible();
+  const consumer = useId();
+  const [gridWant, setGridWant] = useState<Want>("low");
+  useEffect(() => {
+    const el = ref.current;
+    if (variant !== "grid" || !el) return;
+    const observer = new ResizeObserver(([entry]) => {
+      const px = entry.contentRect.width * (window.devicePixelRatio || 1);
+      setGridWant((before) => wantForWidth(px, before));
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [variant]);
+  const want: Want = !windowVisible || isMini ? "low" : variant === "stage" ? "high" : gridWant;
+  useEffect(() => {
+    if (!participant.isLocal) demand.set(key, consumer, want);
+  }, [demand, key, consumer, want, participant.isLocal]);
+  useEffect(() => () => demand.set(key, consumer, null), [demand, key, consumer]);
 
   const name = participant.name || participant.identity || (participant.isLocal ? "Você" : "Participante");
   const label = trackLabel(trackRef);

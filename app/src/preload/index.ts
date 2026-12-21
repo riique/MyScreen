@@ -27,6 +27,8 @@ const bridge: DesktopBridge = {
     openPrivacySettings: (kind) => ipcRenderer.send("app:openPrivacy", kind),
     openExternal: (url) => ipcRenderer.send("app:openExternal", url),
     openLink: (url) => ipcRenderer.send("app:openLink", url),
+    openLogs: () => ipcRenderer.send("app:openLogs"),
+    onVisible: (cb) => subscribe("app:visible", cb),
   },
   settings: {
     get: () => ipcRenderer.invoke("settings:get"),
@@ -105,6 +107,7 @@ const bridge: DesktopBridge = {
     write: (id, bytes) => ipcRenderer.send("recording:write", id, bytes),
     close: (id) => ipcRenderer.invoke("recording:close", id),
     reveal: (file) => ipcRenderer.send("recording:reveal", file),
+    onFailed: (cb) => subscribe("recording:failed", cb),
   },
   updates: {
     status: () => ipcRenderer.invoke("updates:status"),

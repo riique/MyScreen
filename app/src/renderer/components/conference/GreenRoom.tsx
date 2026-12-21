@@ -1,6 +1,6 @@
 
 import { ArrowRight, Mic, MicOff, Video, VideoOff, Volume2 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { MediaPrefs } from "@shared/media";
 import { Button, Field, Select, Sheet, Stamp, inputClass } from "@/components/sheet";
 import { writeMediaPrefs } from "@/lib/storage";
@@ -34,6 +34,43 @@ interface GreenRoomProps {
   onJoin: (config: GreenRoomJoinConfig) => Promise<boolean | void>;
 }
 
+type DeviceKind = "microfone" | "câmera";
+/** "missing": o PC não tem o aparelho; não é defeito, e não pede nada da pessoa. */
+type DeviceProblem = { kind: "missing" | "busy" | "privacy" | "other"; message: string };
+
+/**
+ * Cada aparelho falha por conta própria: PC sem webcam continua com microfone.
+ */
+function describeProblem(error: unknown, what: DeviceKind): DeviceProblem {
+  const name = error instanceof DOMException ? error.name : "";
+  const the = what === "câmera" ? "A câmera" : "O microfone";
+  if (name === "NotFoundError" || name === "OverconstrainedError") {
+    return {
+      kind: "missing",
+      message:
+        what === "câmera"
+          ? "Nenhuma câmera encontrada. Dá para entrar normalmente sem ela."
+          : "Nenhum microfone encontrado. Você entra só ouvindo.",
+    };
+  }
+  if (name === "NotReadableError") {
+    return { kind: "busy", message: `${the} está em uso por outro aplicativo (Teams, OBS, Discord). Feche-o e clique no botão para tentar de novo.` };
+  }
+  if (name === "NotAllowedError") {
+    // O app já concede a permissão: quem bloqueia aqui é o Windows.
+    return {
+      kind: "privacy",
+      message: `O Windows está bloqueando ${what === "câmera" ? "a câmera" : "o microfone"}. Em Configurações → Privacidade, libere o acesso para aplicativos da área de trabalho.`,
+    };
+  }
+  return { kind: "other", message: `Não foi possível abrir ${what === "câmera" ? "a câmera" : "o microfone"} agora.` };
+}
+
+/** O aparelho escolhido não está mais no PC. */
+function isGone(error: unknown): boolean {
+  return error instanceof DOMException && (error.name === "OverconstrainedError" || error.name === "NotFoundError");
+}
+
 export function GreenRoom({
   roomId,
   roomTitle,
@@ -50,246 +87,169 @@ export function GreenRoom({
 
   const [audioDevices, setAudioDevices] = useState<MediaDeviceInfo[]>([]);
   const [videoDevices, setVideoDevices] = useState<MediaDeviceInfo[]>([]);
+  /** "" = o padrão do Windows. */
   const [selectedAudioId, setSelectedAudioId] = useState(initialMedia?.audioInputId ?? "");
   const [selectedVideoId, setSelectedVideoId] = useState(initialMedia?.videoInputId ?? "");
-  // Os aparelhos salvos podem ter sido desconectados: se o primeiro getUserMedia
-  // recusar por isso, tenta de novo com o padrão do sistema em vez de travar.
-  const savedDevicesPendingRef = useRef(Boolean(initialMedia?.audioInputId || initialMedia?.videoInputId));
+
+  const [audioProblem, setAudioProblem] = useState<DeviceProblem | null>(null);
+  const [videoProblem, setVideoProblem] = useState<DeviceProblem | null>(null);
+  // Mudam para abrir o aparelho de novo (clique depois de um erro, aparelho plugado).
+  const [audioTry, setAudioTry] = useState(0);
+  const [videoTry, setVideoTry] = useState(0);
 
   const [audioLevel, setAudioLevel] = useState(0);
   const [audioBlocked, setAudioBlocked] = useState(false);
-  const [hasPermissionError, setHasPermissionError] = useState(false);
-  const [permissionErrorMessage, setPermissionErrorMessage] = useState<string | null>(null);
-  const [permissionError, setPermissionError] = useState<"busy" | "privacy" | "other" | null>(null);
-
-  // A régua chega da home já posicionada: mexer aqui é mexer na mesma fila.
 
   const videoRef = useRef<HTMLVideoElement>(null);
-  const streamRef = useRef<MediaStream | null>(null);
-  const audioContextRef = useRef<AudioContext | null>(null);
-  const analyserRef = useRef<AnalyserNode | null>(null);
-  const analyserSourceRef = useRef<MediaStreamAudioSourceNode | null>(null);
-  const animFrameRef = useRef<number | null>(null);
-  const gestureCleanupRef = useRef<(() => void) | null>(null);
-  // Espelhos síncronos do mute: desligar o microfone NÃO pode reabrir a câmera
-  // por efeito colateral, e refazer o getUserMedia para isso seria o caminho
-  // mais curto para assustar quem está entrando na reunião.
-  const audioEnabledRef = useRef(audioEnabled);
-  const videoEnabledRef = useRef(videoEnabled);
-  const mountedRef = useRef(true);
   const meterTrackRef = useRef<HTMLDivElement>(null);
   const meterBarRef = useRef<HTMLDivElement>(null);
   const micIconRef = useRef<SVGSVGElement | null>(null);
-  const lastMeterPushRef = useRef(0);
 
-  // Sem permissão de mídia não existe track viva. Mostrar as teclas acesas aqui
-  // seria a interface afirmar "Captando" com nada atrás — e a honestidade do
-  // estado é a promessa central deste produto, não um detalhe de ícone.
-  const micLive = audioEnabled && !hasPermissionError;
-  const camLive = videoEnabled && !hasPermissionError;
+  // Sem trilha viva a tecla não pode ficar acesa: seria a interface afirmar
+  // "Captando" com nada atrás.
+  const micLive = audioEnabled && audioProblem === null;
+  const camLive = videoEnabled && videoProblem === null;
 
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
+  const loadDevices = useCallback(async () => {
+    try {
+      const list = await navigator.mediaDevices.enumerateDevices();
+      setAudioDevices(list.filter((d) => d.kind === "audioinput" && d.deviceId !== ""));
+      setVideoDevices(list.filter((d) => d.kind === "videoinput" && d.deviceId !== ""));
+    } catch (error) {
+      console.warn("Não foi possível listar os aparelhos:", error);
+    }
   }, []);
 
-  function teardownAudioGraph() {
-    analyserSourceRef.current?.disconnect();
-    analyserSourceRef.current = null;
-    analyserRef.current?.disconnect();
-    analyserRef.current = null;
-    const ctx = audioContextRef.current;
-    audioContextRef.current = null;
-    if (ctx && ctx.state !== "closed") void ctx.close().catch(() => {});
-  }
-
-  async function resumeAudioContext(ctx: AudioContext): Promise<boolean> {
-    if (ctx.state === "suspended") {
-      try {
-        await ctx.resume();
-      } catch {
-        // Sem gesto do usuário o Chrome mantém o contexto suspenso; a régua
-        // abaixo avisa e oferece o clique em vez de fingir que está medindo.
-      }
-    }
-    return ctx.state === "running";
-  }
-
-  /**
-   * A pré-visualização é refazida só quando o DEVICE muda. Um mute novo não
-   * entra nesta dependência de propósito: é um `track.enabled = false` na track
-   * viva, sem reabrir nada.
-   */
+  const problems = useRef({ audioProblem, videoProblem });
+  problems.current = { audioProblem, videoProblem };
   useEffect(() => {
+    void loadDevices();
+    const onChange = () => {
+      void loadDevices();
+      // Plugou o que faltava: tenta sozinho.
+      if (problems.current.audioProblem?.kind === "missing") setAudioTry((n) => n + 1);
+      if (problems.current.videoProblem?.kind === "missing") setVideoTry((n) => n + 1);
+    };
+    navigator.mediaDevices.addEventListener("devicechange", onChange);
+    return () => navigator.mediaDevices.removeEventListener("devicechange", onChange);
+  }, [loadDevices]);
+
+  /** A câmera só é aberta ligada: desligada, a luz dela fica apagada. */
+  useEffect(() => {
+    setVideoProblem(null);
+    if (!videoEnabled) return;
     let active = true;
-
-    async function setupPreview() {
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: selectedVideoId ? { deviceId: { exact: selectedVideoId } } : true,
-          audio: selectedAudioId ? { deviceId: { exact: selectedAudioId } } : true,
-        });
-        if (!active) {
-          stream.getTracks().forEach((t) => t.stop());
-          return;
-        }
-        savedDevicesPendingRef.current = false;
-
-        streamRef.current?.getTracks().forEach((t) => t.stop());
-        streamRef.current = stream;
-
-        for (const track of stream.getAudioTracks()) track.enabled = audioEnabledRef.current;
-        for (const track of stream.getVideoTracks()) track.enabled = videoEnabledRef.current;
-
-        if (videoRef.current) videoRef.current.srcObject = stream;
-
-        setHasPermissionError(false);
-        setPermissionErrorMessage(null);
-        setPermissionError(null);
-
-        const list = await navigator.mediaDevices.enumerateDevices();
+    let stream: MediaStream | null = null;
+    const video = videoRef.current;
+    navigator.mediaDevices
+      .getUserMedia({ video: selectedVideoId ? { deviceId: { exact: selectedVideoId } } : true })
+      .then((s) => {
+        if (!active) return s.getTracks().forEach((t) => t.stop());
+        stream = s;
+        if (video) video.srcObject = s;
+        void loadDevices();
+      })
+      .catch((error: unknown) => {
         if (!active) return;
-        const aDevs = list.filter((d) => d.kind === "audioinput");
-        const vDevs = list.filter((d) => d.kind === "videoinput");
-        setAudioDevices(aDevs);
-        setVideoDevices(vDevs);
-        if (!selectedAudioId && aDevs.length > 0) setSelectedAudioId(aDevs[0].deviceId);
-        if (!selectedVideoId && vDevs.length > 0) setSelectedVideoId(vDevs[0].deviceId);
+        // A câmera salva saiu do PC: volta ao padrão em vez de travar.
+        if (selectedVideoId && isGone(error)) return setSelectedVideoId("");
+        console.warn("Câmera indisponível:", error);
+        setVideoProblem(describeProblem(error, "câmera"));
+      });
+    return () => {
+      active = false;
+      if (video) video.srcObject = null;
+      stream?.getTracks().forEach((t) => t.stop());
+    };
+  }, [videoEnabled, selectedVideoId, videoTry, loadDevices]);
 
-        const AudioCtor =
-          window.AudioContext ??
-          (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-        if (!AudioCtor) throw new Error("Web Audio API indisponível neste navegador.");
+  /** O microfone e o medidor de nível, também só com ele ligado. */
+  useEffect(() => {
+    setAudioProblem(null);
+    if (!audioEnabled) return;
+    let active = true;
+    let stream: MediaStream | null = null;
+    let ctx: AudioContext | null = null;
+    let raf = 0;
+    let lastPush = 0;
 
-        const audioCtx = new AudioCtor();
-        audioContextRef.current = audioCtx;
-        setAudioBlocked(audioCtx.state !== "running");
-        void resumeAudioContext(audioCtx).then((running) => {
-          if (active && mountedRef.current) setAudioBlocked(!running);
+    // O Chromium só deixa o AudioContext rodar depois de um gesto, em alguns casos.
+    const resume = () => {
+      if (!ctx) return;
+      const current = ctx;
+      void current
+        .resume()
+        .catch(() => {})
+        .then(() => {
+          if (active) setAudioBlocked(current.state !== "running");
         });
+    };
+    window.addEventListener("pointerdown", resume);
+    window.addEventListener("keydown", resume);
 
-        const analyser = audioCtx.createAnalyser();
+    const bar = meterBarRef.current;
+    const meter = meterTrackRef.current;
+    navigator.mediaDevices
+      .getUserMedia({ audio: selectedAudioId ? { deviceId: { exact: selectedAudioId } } : true })
+      .then((s) => {
+        if (!active) return s.getTracks().forEach((t) => t.stop());
+        stream = s;
+        void loadDevices();
+        ctx = new AudioContext();
+        resume();
+        const analyser = ctx.createAnalyser();
         analyser.fftSize = 256;
-        analyserRef.current = analyser;
-
-        const micTrack = stream.getAudioTracks()[0];
-        if (!micTrack) return;
-        const source = audioCtx.createMediaStreamSource(new MediaStream([micTrack]));
-        source.connect(analyser);
-        analyserSourceRef.current = source;
-
-        const dataArray = new Uint8Array(analyser.frequencyBinCount);
-
-        const checkVolume = (timestamp: number) => {
+        ctx.createMediaStreamSource(s).connect(analyser);
+        const data = new Uint8Array(analyser.frequencyBinCount);
+        const measure = (now: number) => {
           if (!active) return;
-          analyser.getByteFrequencyData(dataArray);
-
+          analyser.getByteFrequencyData(data);
           let sum = 0;
-          for (let i = 0; i < dataArray.length; i++) sum += dataArray[i];
-          const level = Math.min(100, sum / dataArray.length);
-          const isCapturing = level > MIC_LIVE_THRESHOLD;
-
+          for (const v of data) sum += v;
+          const level = Math.min(100, sum / data.length);
           // 60 Hz no DOM: a barra é o instrumento, não o estado do React.
-          if (meterBarRef.current) meterBarRef.current.style.width = `${level}%`;
-          micIconRef.current?.classList.toggle("text-ok", isCapturing);
-
-          if (timestamp - lastMeterPushRef.current >= METER_THROTTLE_MS) {
-            lastMeterPushRef.current = timestamp;
+          if (bar) bar.style.width = `${level}%`;
+          micIconRef.current?.classList.toggle("text-ok", level > MIC_LIVE_THRESHOLD);
+          if (now - lastPush >= METER_THROTTLE_MS) {
+            lastPush = now;
             const rounded = Math.round(level);
-            meterTrackRef.current?.setAttribute("aria-valuenow", String(rounded));
+            meter?.setAttribute("aria-valuenow", String(rounded));
             setAudioLevel(rounded);
           }
-
-          animFrameRef.current = requestAnimationFrame(checkVolume);
+          raf = requestAnimationFrame(measure);
         };
-        animFrameRef.current = requestAnimationFrame(checkVolume);
-      } catch (error) {
+        raf = requestAnimationFrame(measure);
+      })
+      .catch((error: unknown) => {
         if (!active) return;
-        if (
-          savedDevicesPendingRef.current &&
-          error instanceof DOMException &&
-          (error.name === "OverconstrainedError" || error.name === "NotFoundError")
-        ) {
-          savedDevicesPendingRef.current = false;
-          setSelectedAudioId("");
-          setSelectedVideoId("");
-          return;
-        }
-        console.warn("Permissão de mídia negada ou dispositivo indisponível:", error);
-        setHasPermissionError(true);
-        if (error instanceof DOMException && error.name === "NotReadableError") {
-          setPermissionError("busy");
-          setPermissionErrorMessage(
-            "A câmera ou o microfone está em uso por outro aplicativo (Teams, OBS, Discord). Feche-o ou entre na sala com a câmera desligada.",
-          );
-        } else if (error instanceof DOMException && error.name === "NotAllowedError") {
-          // O app já concede a permissão: quem bloqueia aqui é o Windows.
-          setPermissionError("privacy");
-          setPermissionErrorMessage(
-            "O Windows está bloqueando a câmera ou o microfone. Em Configurações → Privacidade, libere “Permitir que aplicativos da área de trabalho acessem” a câmera e o microfone.",
-          );
-        } else if (error instanceof DOMException && error.name === "NotFoundError") {
-          setPermissionError("other");
-          setPermissionErrorMessage("Nenhuma câmera ou microfone foi encontrado neste computador.");
-        } else {
-          setPermissionError("other");
-          setPermissionErrorMessage("Não foi possível acessar a câmera ou o microfone no momento.");
-        }
-      }
-    }
-
-    // O Chrome só deixa o AudioContext rodar depois de um gesto real.
-    const handleFirstGesture = () => {
-      window.removeEventListener("pointerdown", handleFirstGesture);
-      window.removeEventListener("keydown", handleFirstGesture);
-      gestureCleanupRef.current = null;
-      if (audioContextRef.current) {
-        void resumeAudioContext(audioContextRef.current).then((running) => {
-          if (active && mountedRef.current) setAudioBlocked(!running);
-        });
-      }
-    };
-    window.addEventListener("pointerdown", handleFirstGesture, { once: true });
-    window.addEventListener("keydown", handleFirstGesture, { once: true });
-    gestureCleanupRef.current = () => {
-      window.removeEventListener("pointerdown", handleFirstGesture);
-      window.removeEventListener("keydown", handleFirstGesture);
-    };
-
-    void setupPreview();
+        if (selectedAudioId && isGone(error)) return setSelectedAudioId("");
+        console.warn("Microfone indisponível:", error);
+        setAudioProblem(describeProblem(error, "microfone"));
+      });
 
     return () => {
       active = false;
-      if (animFrameRef.current !== null) cancelAnimationFrame(animFrameRef.current);
-      animFrameRef.current = null;
-      gestureCleanupRef.current?.();
-      gestureCleanupRef.current = null;
-      teardownAudioGraph();
-      streamRef.current?.getTracks().forEach((t) => t.stop());
-      streamRef.current = null;
+      cancelAnimationFrame(raf);
+      window.removeEventListener("pointerdown", resume);
+      window.removeEventListener("keydown", resume);
+      stream?.getTracks().forEach((t) => t.stop());
+      void ctx?.close().catch(() => {});
+      if (bar) bar.style.width = "0%";
+      setAudioLevel(0);
+      setAudioBlocked(false);
     };
-  }, [selectedAudioId, selectedVideoId]);
+  }, [audioEnabled, selectedAudioId, audioTry, loadDevices]);
 
   function toggleAudio() {
-    const next = !audioEnabled;
-    audioEnabledRef.current = next;
-    streamRef.current?.getAudioTracks().forEach((t) => {
-      t.enabled = next;
-    });
-    setAudioEnabled(next);
-    writeMediaPrefs({ audioEnabled: next });
+    if (audioProblem) return setAudioTry((n) => n + 1);
+    setAudioEnabled(!audioEnabled);
+    writeMediaPrefs({ audioEnabled: !audioEnabled });
   }
 
   function toggleVideo() {
-    const next = !videoEnabled;
-    videoEnabledRef.current = next;
-    streamRef.current?.getVideoTracks().forEach((t) => {
-      t.enabled = next;
-    });
-    setVideoEnabled(next);
-    writeMediaPrefs({ videoEnabled: next });
+    if (videoProblem) return setVideoTry((n) => n + 1);
+    setVideoEnabled(!videoEnabled);
+    writeMediaPrefs({ videoEnabled: !videoEnabled });
   }
 
   async function handleJoinClick(event: React.SyntheticEvent<HTMLFormElement>) {
@@ -297,27 +257,26 @@ export function GreenRoom({
     if (joining || !nickname.trim()) return;
     setJoining(true);
 
+    const audioDeviceId = selectedDeviceId(selectedAudioId, audioDevices);
+    const videoDeviceId = selectedDeviceId(selectedVideoId, videoDevices);
     const entered =
       (await onJoin({
         nickname: nickname.trim(),
         password: password.trim() || undefined,
-        // Sem permissão de mídia não há track viva: pedir enabled=true aqui
-        // descreveria um microfone que não existe.
-        audioEnabled: hasPermissionError ? false : audioEnabled,
-        videoEnabled: hasPermissionError ? false : videoEnabled,
-        audioDeviceId: selectedDeviceId(selectedAudioId, audioDevices),
-        videoDeviceId: selectedDeviceId(selectedVideoId, videoDevices),
+        // Aparelho com erro não tem trilha viva; o outro entra normalmente.
+        audioEnabled: micLive,
+        videoEnabled: camLive,
+        audioDeviceId,
+        videoDeviceId,
       })) === true;
 
     if (!entered) {
       setJoining(false);
       return;
     }
-    const audioInputId = selectedDeviceId(selectedAudioId, audioDevices);
-    const videoInputId = selectedDeviceId(selectedVideoId, videoDevices);
     writeMediaPrefs({
-      ...(audioInputId ? { audioInputId } : {}),
-      ...(videoInputId ? { videoInputId } : {}),
+      ...(audioDeviceId ? { audioInputId: audioDeviceId } : {}),
+      ...(videoDeviceId ? { videoInputId: videoDeviceId } : {}),
     });
   }
 
@@ -332,7 +291,7 @@ export function GreenRoom({
             {!camLive ? (
               <div className="absolute inset-0 flex items-center justify-center px-4">
                 <span className="text-center text-[0.8125rem] text-monitor-ink">
-                  {hasPermissionError ? "Sem permissão de câmera" : "Câmera desligada"}
+                  {videoProblem ? (videoProblem.kind === "missing" ? "Sem câmera" : "Câmera sem acesso") : "Câmera desligada"}
                 </span>
               </div>
             ) : null}
@@ -346,7 +305,7 @@ export function GreenRoom({
               <ToggleCell
                 on={micLive}
                 onClick={toggleAudio}
-                disabled={joining || hasPermissionError}
+                disabled={joining}
                 icon={
                   micLive ? (
                     <Mic ref={micIconRef} size={18} strokeWidth={1.75} aria-hidden />
@@ -354,14 +313,14 @@ export function GreenRoom({
                     <MicOff size={18} strokeWidth={1.75} aria-hidden />
                   )
                 }
-                label={micLive ? "Microfone ligado" : hasPermissionError ? "Microfone sem acesso" : "Microfone mudo"}
+                label={micLive ? "Microfone ligado" : audioProblem ? "Microfone sem acesso: clique para tentar de novo" : "Microfone mudo"}
                 pressedLabel="Silenciar microfone"
                 unpressedLabel="Ativar microfone"
               />
               <ToggleCell
                 on={camLive}
                 onClick={toggleVideo}
-                disabled={joining || hasPermissionError}
+                disabled={joining}
                 icon={
                   camLive ? (
                     <Video size={18} strokeWidth={1.75} aria-hidden />
@@ -369,7 +328,7 @@ export function GreenRoom({
                     <VideoOff size={18} strokeWidth={1.75} aria-hidden />
                   )
                 }
-                label={camLive ? "Câmera ligada" : hasPermissionError ? "Câmera sem acesso" : "Câmera desligada"}
+                label={camLive ? "Câmera ligada" : videoProblem ? "Câmera sem acesso: clique para tentar de novo" : "Câmera desligada"}
                 pressedLabel="Desligar câmera"
                 unpressedLabel="Ligar câmera"
               />
@@ -423,32 +382,8 @@ export function GreenRoom({
             <Stamp state={isLocked ? "travado" : "pendente"}>{isLocked ? "Com senha" : "Aberta"}</Stamp>
           </div>
 
-          {permissionErrorMessage ? (
-            <p
-              role="alert"
-              className="mt-4 bg-alert-wash px-3 py-2.5 text-[0.8125rem] leading-[1.5] text-alert [border-radius:var(--radius-cell)]"
-            >
-              {permissionErrorMessage}
-              {permissionError === "privacy" ? (
-                <span className="mt-2 flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    onClick={() => window.myscreen.app.openPrivacySettings("webcam")}
-                    className="bg-alert-wash-2 px-2.5 py-1 text-[0.75rem] font-semibold text-alert transition-colors hover:brightness-125 [border-radius:var(--radius-cell)]"
-                  >
-                    Abrir privacidade da câmera
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => window.myscreen.app.openPrivacySettings("microphone")}
-                    className="bg-alert-wash-2 px-2.5 py-1 text-[0.75rem] font-semibold text-alert transition-colors hover:brightness-125 [border-radius:var(--radius-cell)]"
-                  >
-                    Abrir privacidade do microfone
-                  </button>
-                </span>
-              ) : null}
-            </p>
-          ) : null}
+          <ProblemNote problem={audioProblem} privacy="microphone" label="Abrir privacidade do microfone" />
+          <ProblemNote problem={videoProblem} privacy="webcam" label="Abrir privacidade da câmera" />
 
           <div className="mt-5 space-y-4">
             <Field label="Seu nome ou apelido" htmlFor="greenroom-nickname">
@@ -491,9 +426,7 @@ export function GreenRoom({
                 }}
                 disabled={joining || audioDevices.length === 0}
               >
-                {audioDevices.length === 0 ? (
-                  <option value="">Nenhum dispositivo listado</option>
-                ) : null}
+                <option value="">{audioDevices.length === 0 ? "Nenhum aparelho encontrado" : "Padrão do Windows"}</option>
                 {audioDevices.map((d) => (
                   <option key={d.deviceId} value={d.deviceId}>
                     {d.label || `Microfone ${d.deviceId.slice(0, 4)}`}
@@ -512,9 +445,7 @@ export function GreenRoom({
                 }}
                 disabled={joining || videoDevices.length === 0}
               >
-                {videoDevices.length === 0 ? (
-                  <option value="">Nenhum dispositivo listado</option>
-                ) : null}
+                <option value="">{videoDevices.length === 0 ? "Nenhum aparelho encontrado" : "Padrão do Windows"}</option>
                 {videoDevices.map((d) => (
                   <option key={d.deviceId} value={d.deviceId}>
                     {d.label || `Câmera ${d.deviceId.slice(0, 4)}`}
@@ -542,6 +473,43 @@ export function GreenRoom({
       </div>
 
     </Sheet>
+  );
+}
+
+/** O aviso de um aparelho: vermelho quando dá para resolver, discreto quando só não existe. */
+function ProblemNote({
+  problem,
+  privacy,
+  label,
+}: {
+  problem: DeviceProblem | null;
+  privacy: "webcam" | "microphone";
+  label: string;
+}) {
+  if (!problem) return null;
+  if (problem.kind === "missing") {
+    return (
+      <p role="status" className="mt-4 bg-band px-3 py-2.5 text-[0.8125rem] leading-[1.5] text-ink-2 [border-radius:var(--radius-cell)]">
+        {problem.message}
+      </p>
+    );
+  }
+  return (
+    <p
+      role="alert"
+      className="mt-4 bg-alert-wash px-3 py-2.5 text-[0.8125rem] leading-[1.5] text-alert [border-radius:var(--radius-cell)]"
+    >
+      {problem.message}
+      {problem.kind === "privacy" ? (
+        <button
+          type="button"
+          onClick={() => window.myscreen.app.openPrivacySettings(privacy)}
+          className="mt-2 block bg-alert-wash-2 px-2.5 py-1 text-[0.75rem] font-semibold text-alert transition-colors hover:brightness-125 [border-radius:var(--radius-cell)]"
+        >
+          {label}
+        </button>
+      ) : null}
+    </p>
   );
 }
 

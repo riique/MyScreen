@@ -107,7 +107,11 @@ export function audioCapabilities(): Promise<AudioCapabilities> {
     const reply = waitFor(["probe"], 8000);
     proc.postMessage({ type: "probe", nativePath: file });
     const msg = await reply;
-    if (!msg) return { native: false, reason: "O processo de som não respondeu." };
+    if (!msg) {
+      // PC ocupado na abertura não pode deixar o som indisponível até reiniciar: a próxima pergunta tenta de novo.
+      probe = null;
+      return { native: false, reason: "O processo de som não respondeu." };
+    }
     return msg.ok ? { native: true, reason: null } : { native: false, reason: `Falha ao carregar o módulo de som: ${msg.error}` };
   })();
   return probe;

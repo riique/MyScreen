@@ -211,12 +211,23 @@ export class RecordingEngine {
   private ctx: AudioContext | null = null;
   private readonly audio = new Map<MediaStreamTrack, AudioSource>();
   private readonly active = new Map<string, SourceRecorder>();
+  private readonly offFailed: () => void;
 
   constructor(
     private readonly room: Room,
     private readonly onChange: () => void,
     private readonly onError: (message: string) => void,
-  ) {}
+  ) {
+    // O processo principal não conseguiu escrever: sem parar aqui, a sala
+    // mostraria "Gravando" por horas sem nada ir para o disco.
+    this.offFailed = window.myscreen.recording.onFailed((id, message) => {
+      for (const [key, r] of this.active) {
+        if (r.fileId !== id) continue;
+        this.onError(`A gravação de ${r.target.label} parou. ${message}`);
+        void this.stop(key);
+      }
+    });
+  }
 
   get audioContext(): AudioContext {
     if (!this.ctx) this.ctx = new AudioContext({ sampleRate: 48_000 });
@@ -340,6 +351,7 @@ export class RecordingEngine {
   }
 
   async dispose(): Promise<void> {
+    this.offFailed();
     await this.stopAll();
     for (const entry of this.audio.values()) {
       entry.node.disconnect();

@@ -15,6 +15,10 @@ $out = "release"
 $exe = "MyScreen-Setup-$ver.exe"
 if (-not (Test-Path "$out/$exe")) { throw "nao encontrei $out/$exe" }
 
+# A release vem antes: o app so aceita a atualizacao que o GitHub tambem publicou.
+gh release create "v$ver" "$out/$exe" "$out/$exe.blockmap" "$out/latest.yml" --repo riique/MyScreen --title "MyScreen $ver para Windows" --generate-notes
+if ($LASTEXITCODE -ne 0) { throw "a release v$ver nao foi criada no GitHub" }
+
 # Binarios primeiro, feed por ultimo: um cliente que le o latest.yml novo
 # precisa encontrar o .exe que ele aponta.
 scp "$out/$exe" "$out/$exe.blockmap" "${SshHost}:$RemoteDir/"

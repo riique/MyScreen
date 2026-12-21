@@ -157,6 +157,12 @@ export function useRemoteControlHost({
     const pending = new Map<string, Pending>();
     room.registerByteStreamHandler(TOPIC_CLIP, (reader, info) => {
       void (async () => {
+        // Só quem está controlando agora: o resto é lido e jogado fora, para
+        // ninguém da sala encher a memória deste PC com arquivos.
+        if (sessionRef.current?.identity !== info.identity) {
+          for await (const _ of reader);
+          return;
+        }
         const a = reader.info.attributes ?? {};
         const clipId = a[CLIP_ATTR.clip];
         const sessionId = a[CLIP_ATTR.session];

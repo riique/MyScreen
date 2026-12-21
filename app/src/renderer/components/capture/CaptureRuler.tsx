@@ -40,12 +40,17 @@ export function useCodecChoice(settings: CaptureSettings): CodecChoice | null {
   return choice;
 }
 
-/**
- * O que a combinação faz com o encoder, em uma frase. O conteúdo é sempre
- * vídeo e jogos: quando a rede aperta, cai a nitidez e o movimento segue fluido.
- */
+const CONTENTS = [
+  { value: "motion", label: "Jogo e vídeo" },
+  { value: "text", label: "Texto e código" },
+] as const;
+
+/** O que a combinação faz com o encoder, em uma frase. */
 function consequence(s: CaptureSettings): string {
-  const content = "Se a rede apertar, cai a nitidez e o movimento continua fluido.";
+  const content =
+    s.content === "text"
+      ? "Se a rede apertar, o texto continua nítido e o movimento fica menos fluido."
+      : "Se a rede apertar, cai a nitidez e o movimento continua fluido.";
   if (s.resolution === "1440p") return `1440p é a opção mais pesada para a sua internet. ${content}`;
   return content;
 }
@@ -110,7 +115,18 @@ export function CaptureRuler({
           ))}
         </Column>
       </div>
-
+      <Column title="O que você vai mostrar" cols="grid-cols-2" className="border-b border-rule">
+        {CONTENTS.map((o) => (
+          <Choice
+            key={o.value}
+            name="ruler-conteudo"
+            value={o.value}
+            checked={settings.content === o.value}
+            onChange={() => onChange({ content: o.value })}
+            label={o.label}
+          />
+        ))}
+      </Column>
 
       {showConsequence ? (
         <p

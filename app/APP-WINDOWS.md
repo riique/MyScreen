@@ -710,7 +710,7 @@ companion. As escolhas ficam em `myscreen:system-audio`.
 | Não dormir durante a transmissão | `powerSaveBlocker.start("prevent-display-sleep")` | Fase 2 |
 | Continuar a 60 FPS minimizado | `backgroundThrottling: false` na janela da sala | Fase 2 |
 | Deep link `myscreen://room/<id>` | `setAsDefaultProtocolClient` + `requestSingleInstanceLock` + `second-instance` | Fase 3 |
-| Atalhos globais (mic: `Ctrl+Shift+M`, câmera: `Ctrl+Shift+V`, parar tela: `Ctrl+Shift+S`) | `globalShortcut`, configuráveis | Fase 3 |
+| Atalhos globais (mic: `Ctrl+Shift+M`, câmera: `Ctrl+Shift+F8`, parar tela: `Ctrl+Shift+F9`) | `globalShortcut`, configuráveis | Fase 3 |
 | Botões na miniatura da barra de tarefas (mic, câmera, sair) | `win.setThumbarButtons` | Fase 3 |
 | Notificação de mensagem com a janela fora de foco | `Notification` + `win.flashFrame(true)` | Fase 3 |
 | Bandeja com "Mostrar" / "Sair da sala" / "Sair" | `Tray` | Fase 3 |

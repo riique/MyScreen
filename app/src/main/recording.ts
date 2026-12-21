@@ -40,10 +40,19 @@ export function openRecording(owner: WebContents, label: string, ext: "mp4" | "w
   stream.on("error", (error) => {
     console.error(`Gravação ${file} falhou:`, error);
     open.delete(id);
+    // Quem grava precisa saber na hora: o resto da reunião não está indo para o disco.
+    const full = (error as NodeJS.ErrnoException).code === "ENOSPC";
+    if (!owner.isDestroyed()) {
+      owner.send(
+        "recording:failed",
+        id,
+        full ? "O disco encheu. O que já foi gravado está salvo." : "Não foi possível continuar escrevendo o arquivo.",
+      );
+    }
   });
   open.set(id, { stream, file, owner });
   created.add(file);
-  // A janela da sala morreu (crash, reload): fecha o que ela deixou aberto.
+  // A janela da sala fechou: fecha o que ela deixou aberto (queda e recarga, em index.ts).
   if (!watched.has(owner)) {
     watched.add(owner);
     owner.once("destroyed", () => closeOwnedBy(owner));
@@ -64,8 +73,12 @@ export function closeRecording(id: string): Promise<string | null> {
   return new Promise((resolve) => rec.stream.end(() => resolve(rec.file)));
 }
 
-function closeOwnedBy(owner: WebContents): void {
+export function closeOwnedBy(owner: WebContents): void {
   for (const [id, rec] of open) if (rec.owner === owner) void closeRecording(id);
+}
+
+export function isRecording(): boolean {
+  return open.size > 0;
 }
 
 export function closeAllRecordings(): void {

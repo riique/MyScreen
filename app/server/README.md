@@ -48,9 +48,9 @@ depois da primeira publicação.
 
 ## 3. Publicar uma versão
 
-**Automático (padrão):** suba a versão em `app/package.json` e dê push no `master`. O workflow
-[`release-app.yml`](../../.github/workflows/release-app.yml) roda os testes, gera o instalador e
-cria a release `vX.Y.Z` no GitHub. O servidor, que fica na rede local e não é alcançado pelo
+**Automático (padrão):** suba a versão em `app/package.json` e dê push no `main`. O workflow
+[`release-app.yml`](../../.github/workflows/release-app.yml) roda os testes, gera o instalador,
+abre o app, instala e desinstala, e só então cria a release `vX.Y.Z` no GitHub. O servidor, que fica na rede local e não é alcançado pelo
 GitHub, busca a release sozinho a cada 3 minutos com [`sync-feed.py`](sync-feed.py): baixa
 `.exe` + `.blockmap`, confere o sha512 contra o `latest.yml`, copia para
 `MyScreen-Setup-latest.exe` e troca o `latest.yml` por último. Nunca volta versão.
@@ -67,9 +67,13 @@ Instalação no servidor (uma vez, como o dono de `/opt/myscreen/releases`):
 npm run publish:desktop
 ```
 
-O script gera o instalador, envia `.exe` + `.blockmap`, copia para `MyScreen-Setup-latest.exe`
-(link estável para o site) e troca o `latest.yml` por último, com `mv` atômico. Depois crie a
-release `vX.Y.Z` no GitHub com os mesmos arquivos, ou o workflow cria no próximo push.
+O script gera o instalador, cria a release `vX.Y.Z` no GitHub com ele (precisa do `gh`
+conectado), envia `.exe` + `.blockmap`, copia para `MyScreen-Setup-latest.exe` (link estável para
+o site) e troca o `latest.yml` por último, com `mv` atômico.
+
+**A release do GitHub vem sempre antes, com os mesmos arquivos.** Desde a 1.10.0 o app só baixa uma
+atualização cujo sha512 seja o do `latest.yml` da release oficial: um instalador posto direto no
+servidor é recusado por todos.
 
 ## 4. Mudanças opcionais no site (repositório `MyScreen/`)
 
@@ -77,7 +81,7 @@ release `vX.Y.Z` no GitHub com os mesmos arquivos, ou o workflow cria no próxim
 | :--- | :--- |
 | `src/app/page.tsx` | Link "Baixar o app para Windows" → `/downloads/MyScreen-Setup-latest.exe`. |
 | `src/app/room/[id]/page.tsx` | Botão discreto "Abrir no app" → `myscreen://room/<id>`. |
-| `src/app/api/desktop/route.ts` | Copie `site/api-desktop-route.ts` daqui. Só é preciso quando houver mudança incompatível: com `DESKTOP_MIN_VERSION=1.2.0` no `.env`, apps mais velhos bloqueiam "Entrar" e pedem atualização. Sem a rota (404), o app não exige nada. |
+| `src/app/api/desktop/route.ts` | Já existe no site. Só faz efeito quando houver mudança incompatível: com `DESKTOP_MIN_VERSION=1.2.0` no `.env`, apps mais velhos bloqueiam "Entrar" e pedem atualização. Sem a rota (404), o app não exige nada. |
 
 **Compatibilidade de chat:** o app trava `@livekit/components-react@2.9.24` e
 `livekit-client@2.22.3`, as versões do `package-lock.json` do site. Ao atualizar uma, atualize a

@@ -95,6 +95,16 @@ const MOVE_RESERVE = 48;
 const TEXT_COST = 20;
 /** Espera progressiva por identidade após senhas erradas no acesso direto. */
 const AUTH_BACKOFF_MS = [1_500, 3_000, 10_000, 30_000, 120_000];
+/**
+ * Espera do PC inteiro, somando os erros de todos: a identidade é barata (sair
+ * e entrar com outro nome dá uma nova), então a espera por identidade sozinha
+ * não segura quem chuta senhas. As primeiras não contam, para um erro de
+ * digitação de uma pessoa não travar as outras.
+ */
+export const AUTH_GLOBAL_FREE = 5;
+const AUTH_GLOBAL_BACKOFF_MS = [30_000, 60_000, 120_000, 300_000];
+/** Tanto tempo sem erro nenhum, a conta geral recomeça. */
+const AUTH_GLOBAL_RESET_MS = 60 * 60_000;
 
 type Pending = { reqId: string; peer: Peer; timer: unknown };
 type AuthPending = { reqId: string; peer: Peer; nonce: string; timer: unknown };
@@ -138,6 +148,9 @@ export class RemoteGate {
   private readonly cooldown = new Map<string, number>();
   private readonly authCooldown = new Map<string, number>();
   private readonly authFailures = new Map<string, number>();
+  private globalFailures = 0;
+  private globalFailedAt = -Infinity;
+  private globalUntil = -Infinity;
 
   constructor(private readonly deps: GateDeps) {}
 
@@ -226,8 +239,8 @@ export class RemoteGate {
     if (!share || share.kind !== "screen" || !share.trackSid || !share.physical) return deny("not-sharing");
     if (this.session || this.pending) return deny("busy");
     if (this.authPending && this.authPending.peer.identity !== from.identity) return deny("busy");
-    const until = this.authCooldown.get(from.identity);
-    if (until !== undefined && this.deps.now() < until) return deny("cooldown");
+    const until = Math.max(this.authCooldown.get(from.identity) ?? -Infinity, this.globalUntil);
+    if (this.deps.now() < until) return deny("cooldown");
     this.authCooldown.delete(from.identity);
 
     if (this.authPending) this.clearAuthPending();
@@ -258,11 +271,22 @@ export class RemoteGate {
       this.authFailures.set(from.identity, fails);
       const wait = AUTH_BACKOFF_MS[Math.min(fails - 1, AUTH_BACKOFF_MS.length - 1)];
       this.authCooldown.set(from.identity, this.deps.now() + wait);
+      this.countGlobalFailure();
       return deny("bad-password");
     }
     this.authFailures.delete(from.identity);
     this.authCooldown.delete(from.identity);
+    this.globalFailures = 0;
     this.startSession(reqId, from, share, true);
+  }
+
+  private countGlobalFailure(): void {
+    const now = this.deps.now();
+    if (now - this.globalFailedAt > AUTH_GLOBAL_RESET_MS) this.globalFailures = 0;
+    this.globalFailedAt = now;
+    const over = ++this.globalFailures - AUTH_GLOBAL_FREE;
+    if (over < 0) return;
+    this.globalUntil = now + AUTH_GLOBAL_BACKOFF_MS[Math.min(over, AUTH_GLOBAL_BACKOFF_MS.length - 1)];
   }
 
   private clearPending(): void {

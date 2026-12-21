@@ -1,8 +1,9 @@
-import { app, ipcMain, session } from "electron";
+import { app, ipcMain, session, shell } from "electron";
 import type { SharingState, SystemAudioMode, ThemePreference } from "../shared/ipc";
 import { audioCapabilities, startAudio, stopAudio, updateAudio } from "./audio";
 import { listCaptureSources, listScreens, selectCaptureSource } from "./capture";
-import { consumePendingRoom, notify, refreshShortcuts, setRoomState } from "./integration";
+import { busyShortcut, consumePendingRoom, notify, refreshShortcuts, setRoomState } from "./integration";
+import { logsDir } from "./log";
 import { closeRecording, openRecording, revealRecording, writeRecording } from "./recording";
 import { registerRemote, stopRemoteControl } from "./remote";
 import {
@@ -37,6 +38,7 @@ import {
 } from "./server";
 import { getSettings, setUnattendedCredential, updateSettings } from "./settings";
 import { parseMediaPrefs } from "../shared/media";
+import { SHORTCUT_ACTIONS, duplicateShortcut, normalizeShortcut, parseShortcuts } from "../shared/shortcuts";
 import {
   UNATTENDED_PASSWORD_MAX,
   UNATTENDED_PASSWORD_MIN,
@@ -123,6 +125,7 @@ export function registerIpc(): void {
   });
   on("app:openExternal", (_e, url) => openExternalSafely(asString(url, "url", 2048)));
   on("app:openLink", (_e, url) => openChatLink(asString(url, "url", 4096)));
+  on("app:openLogs", () => void shell.openPath(logsDir()));
 
   // --- configurações
   handle("settings:get", () => getSettings());
@@ -152,6 +155,20 @@ export function registerIpc(): void {
     }
     if (patch.soundboardEnabled !== undefined) {
       next.soundboardEnabled = asBoolean(patch.soundboardEnabled, "soundboardEnabled");
+    }
+    if (patch.shortcuts !== undefined) {
+      const wanted = asObject(patch.shortcuts, "shortcuts");
+      const refuse = (error: string) => ({ ok: false, error, field: "shortcuts", status: 400, retryAfter: null });
+      if (SHORTCUT_ACTIONS.some((a) => a in wanted && normalizeShortcut(wanted[a]) === null)) {
+        return refuse("Use Ctrl ou Alt com uma letra, um número ou uma tecla F1 a F24.");
+      }
+      const current = getSettings().shortcuts;
+      const shortcuts = parseShortcuts(wanted, current);
+      const twice = duplicateShortcut(shortcuts);
+      if (twice) return refuse(`${twice} já está em outro atalho.`);
+      const busy = busyShortcut(shortcuts, current);
+      if (busy) return refuse(`${busy} já é usado por outro programa.`);
+      next.shortcuts = shortcuts;
     }
     // Patch parcial: mescla com o que já está salvo.
     if (patch.media !== undefined) next.media = parseMediaPrefs(patch.media, getSettings().media);

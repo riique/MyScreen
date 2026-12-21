@@ -3,6 +3,7 @@ import path from "node:path";
 import { app } from "electron";
 import type { AppSettings } from "../shared/ipc";
 import { DEFAULT_MEDIA_PREFS, parseMediaPrefs } from "../shared/media";
+import { DEFAULT_SHORTCUTS, parseShortcuts } from "../shared/shortcuts";
 import { isUnattendedCredential, type UnattendedCredential } from "../shared/remote/unattendedAuth";
 import { normalizeServerUrl } from "./security";
 
@@ -24,6 +25,7 @@ export const DEFAULT_SERVER_URL =
 const DEFAULTS: AppSettings = {
   serverUrl: DEFAULT_SERVER_URL,
   shortcutsEnabled: true,
+  shortcuts: DEFAULT_SHORTCUTS,
   nickname: "",
   autoDownloadUpdates: true,
   remoteControlDisabled: false,
@@ -58,6 +60,7 @@ function parse(raw: unknown, keepUnattended: UnattendedCredential | null = null)
       unattended = isUnattendedCredential(v.unattendedAccess) ? v.unattendedAccess : null;
     }
     out.media = parseMediaPrefs(v.media);
+    out.shortcuts = parseShortcuts(v.shortcuts);
   }
   out.unattendedAccessEnabled = unattended !== null;
   return { public: out, unattended };

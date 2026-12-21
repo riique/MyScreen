@@ -29,6 +29,17 @@ export const RESOLUTION: Record<ScreenResolution, { width: number; height: numbe
   "1440p": { width: 2560, height: 1440 },
 };
 
+/**
+ * A camada leve da tela: metade do tamanho, 30 FPS. Sem ela o servidor só tinha
+ * a tela inteira para mandar, e a quem não aguentava a taxa sobrava imagem
+ * travando. Quem tem internet continua recebendo a inteira.
+ */
+export const SCREEN_LOW_LAYER: Record<ScreenResolution, { width: number; height: number; bitrate: number; fps: number }> = {
+  "720p": { width: 640, height: 360, bitrate: 700_000, fps: 30 },
+  "1080p": { width: 960, height: 540, bitrate: 1_500_000, fps: 30 },
+  "1440p": { width: 1280, height: 720, bitrate: 2_500_000, fps: 30 },
+};
+
 export const GRID_GAP = 12;
 export const ASPECT = 16 / 9;
 

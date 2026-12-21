@@ -2,8 +2,7 @@
  * A última escolha de captura, perguntada no diálogo de compartilhar tela.
  * `localStorage` porque é preferência da pessoa nesta máquina, não da sala.
  *
- * O tipo de conteúdo é sempre vídeo e jogos (fluidez) e o som é sempre o do
- * sistema inteiro menos o MyScreen: não são mais perguntados.
+ * O som é sempre o do sistema inteiro menos o MyScreen: não é perguntado.
  *
  * Toda propriedade é conferida na volta; um valor antigo fora do conjunto
  * (4K, 15 FPS) cai no padrão em vez de descartar a escolha toda.
@@ -14,6 +13,8 @@ const AUDIO_KEY = "myscreen:system-audio";
 export type CaptureSettings = {
   resolution: "720p" | "1080p" | "1440p";
   frameRate: "30" | "60";
+  /** "motion": jogo e vídeo (fluidez). "text": código e documentos (nitidez). */
+  content: "motion" | "text";
   /** Esconde as janelas do MyScreen da captura (WDA_EXCLUDEFROMCAPTURE). */
   hideSelf: boolean;
   /** Último id escolhido, para pré-selecionar na próxima vez. */
@@ -23,6 +24,7 @@ export type CaptureSettings = {
 export const DEFAULT_CAPTURE: CaptureSettings = {
   resolution: "1080p",
   frameRate: "60",
+  content: "motion",
   hideSelf: true,
   lastSourceId: null,
 };
@@ -43,6 +45,7 @@ export function parseCapture(raw: string | null): CaptureSettings | null {
       frameRate: FRAME_RATES.includes(v.frameRate as string)
         ? (v.frameRate as CaptureSettings["frameRate"])
         : DEFAULT_CAPTURE.frameRate,
+      content: v.content === "text" ? "text" : DEFAULT_CAPTURE.content,
       hideSelf: typeof v.hideSelf === "boolean" ? v.hideSelf : DEFAULT_CAPTURE.hideSelf,
       lastSourceId:
         typeof v.lastSourceId === "string" && /^(screen|window):[\d:-]+$/.test(v.lastSourceId)
@@ -110,13 +113,15 @@ export function writeSystemAudio(prefs: SystemAudioPrefs): void {
   }
 }
 
-const LOCKS_KEY = "myscreen:share-locks";
+const OPEN_KEY = "myscreen:share-open";
 
 /**
- * Monitores travados por quem compartilha: quem assiste não pode trocar para
- * eles. Guardados pela chave do monitor (`screenKey`), nesta máquina.
+ * Monitores que quem compartilha liberou para quem assiste escolher. Todos os
+ * outros ficam travados, inclusive um que acabou de ser ligado: ninguém mostra
+ * uma tela sem ter dito que podia. Guardados pela chave do monitor
+ * (`screenKey`), nesta máquina.
  */
-export function parseScreenLocks(raw: string | null): string[] {
+export function parseOpenScreens(raw: string | null): string[] {
   try {
     const v: unknown = JSON.parse(raw ?? "null");
     return Array.isArray(v) ? v.filter((k): k is string => typeof k === "string" && k.length <= 64).slice(0, 32) : [];
@@ -125,18 +130,18 @@ export function parseScreenLocks(raw: string | null): string[] {
   }
 }
 
-export function readScreenLocks(): string[] {
+export function readOpenScreens(): string[] {
   try {
-    return parseScreenLocks(localStorage.getItem(LOCKS_KEY));
+    return parseOpenScreens(localStorage.getItem(OPEN_KEY));
   } catch {
     return [];
   }
 }
 
-export function writeScreenLocks(keys: string[]): void {
+export function writeOpenScreens(keys: string[]): void {
   try {
-    localStorage.setItem(LOCKS_KEY, JSON.stringify(keys));
+    localStorage.setItem(OPEN_KEY, JSON.stringify(keys));
   } catch {
-    // Sem storage, as travas valem só para esta sessão.
+    // Sem storage, vale só para esta sessão.
   }
 }

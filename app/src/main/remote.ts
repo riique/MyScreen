@@ -152,7 +152,11 @@ export function remoteCapabilities(): Promise<RemoteCapabilities> {
     });
     proc.postMessage({ type: "probe", nativePath: file, dryRun: DRY_RUN, ownPid: process.pid });
     const msg = await reply;
-    if (!msg) return { available: false, reason: "O processo de controle remoto não respondeu." };
+    if (!msg) {
+      onProbe = null;
+      probe = null; // a próxima pergunta tenta de novo
+      return { available: false, reason: "O processo de controle remoto não respondeu." };
+    }
     return msg.ok
       ? { available: true, reason: null }
       : { available: false, reason: `Falha ao carregar o controle remoto: ${msg.error}` };
@@ -555,6 +559,8 @@ export function registerRemote(): void {
 }
 
 let hookOwner: Electron.WebContents | null = null;
+/** Janelas que já têm o "destroyed" ligado: um listener por janela, não por foco. */
+const hookWatched = new WeakSet<Electron.WebContents>();
 
 async function captureKeys(sender: Electron.WebContents, on: boolean): Promise<void> {
   if (on) {
@@ -564,12 +570,15 @@ async function captureKeys(sender: Electron.WebContents, on: boolean): Promise<v
       return;
     }
     hookOwner = sender;
-    sender.once("destroyed", () => {
-      if (hookOwner === sender) {
-        hookOwner = null;
-        child?.postMessage({ type: "hook", on: false });
-      }
-    });
+    if (!hookWatched.has(sender)) {
+      hookWatched.add(sender);
+      sender.once("destroyed", () => {
+        if (hookOwner === sender) {
+          hookOwner = null;
+          child?.postMessage({ type: "hook", on: false });
+        }
+      });
+    }
   } else if (hookOwner !== sender) {
     return;
   }

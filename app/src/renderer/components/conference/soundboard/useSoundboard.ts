@@ -8,12 +8,15 @@ import {
   type Room,
 } from "livekit-client";
 import type { SoundInfo } from "@shared/ipc";
+import { SizedCache } from "@/lib/sizedCache";
 
 /** Nome da trilha no SFU: quem grava ou lista trilhas reconhece o áudio por ela. */
 export const SOUNDBOARD_TRACK_NAME = "soundboard";
 /** Aviso na sala de que a lista do servidor mudou: quem está com ela aberta recarrega. */
 const SOUNDS_CHANGED_TOPIC = "myscreen.sounds.changed";
 const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
+/** Áudio decodificado é ~10× o MP3: os que não se repetem saem da memória. */
+const MAX_DECODED_BYTES = 128 * 1024 * 1024;
 /**
  * A trilha fica publicada um tempo depois do som acabar: o próximo áudio sai
  * na hora, sem publicar de novo e sem esperar os outros assinarem.
@@ -64,7 +67,7 @@ export function useSoundboard(room: Room, roomToken: string): SoundboardState {
   tokenRef.current = roomToken;
 
   const ctxRef = useRef<AudioContext | null>(null);
-  const buffers = useRef(new Map<string, AudioBuffer>());
+  const buffers = useRef(new SizedCache<string, AudioBuffer>(MAX_DECODED_BYTES));
   const sourceRef = useRef<AudioBufferSourceNode | null>(null);
   const outRef = useRef<Output | null>(null);
   // Publicação em andamento: dois cliques seguidos esperam a mesma.
@@ -229,7 +232,7 @@ export function useSoundboard(room: Room, roomToken: string): SoundboardState {
             if (!r.ok) throw new Error(r.error);
             // decodeAudioData toma posse do ArrayBuffer: decodifica uma cópia.
             buffer = await ctx.decodeAudioData(r.data.slice().buffer);
-            buffers.current.set(sound.id, buffer);
+            buffers.current.set(sound.id, buffer, buffer.length * buffer.numberOfChannels * 4);
           }
           if (seq !== playSeq.current || disposed.current) return;
           const out = await outP;
@@ -309,11 +312,7 @@ export function useSoundboard(room: Room, roomToken: string): SoundboardState {
       if (disposed.current) return null;
       if (!r.ok) return r.error;
       // O id é o nome do arquivo: o som já decodificado segue com o nome novo.
-      const buffer = buffers.current.get(sound.id);
-      if (buffer) {
-        buffers.current.delete(sound.id);
-        buffers.current.set(r.data.id, buffer);
-      }
+      buffers.current.rename(sound.id, r.data.id);
       if (playingId === sound.id) setPlayingId(r.data.id);
       setSounds((list) =>
         list

@@ -1,6 +1,7 @@
 import { Eye, EyeOff, KeyRound, Lock, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import type { AppSettings, UpdateStatus } from "@shared/ipc";
+import type { AppSettings, ShortcutAction, UpdateStatus } from "@shared/ipc";
+import { DEFAULT_SHORTCUTS, SHORTCUT_ACTIONS, SHORTCUT_LABEL, shortcutFromKey } from "@shared/shortcuts";
 import { UNATTENDED_PASSWORD_MAX, UNATTENDED_PASSWORD_MIN } from "@shared/remote/unattendedAuth";
 import { Button, CheckCell, Field, inputClass } from "@/components/sheet";
 import { ThemeGallery } from "@/components/ThemeGallery";
@@ -218,14 +219,17 @@ export function AppSettingsDialog({ open, onClose }: { open: boolean; onClose: (
             ) : null}
 
             {section === "atalhos" ? (
-              <CheckCell
-                name="set-shortcuts"
-                checked={settings?.shortcutsEnabled ?? true}
-                disabled={!settings}
-                onChange={(v) => void toggleShortcuts(v)}
-                label="Ligar atalhos durante a chamada"
-                note="Funcionam com o app fora de foco: Ctrl+Shift+M (microfone), Ctrl+Shift+V (câmera), Ctrl+Shift+S (parar a tela)."
-              />
+              <div>
+                <CheckCell
+                  name="set-shortcuts"
+                  checked={settings?.shortcutsEnabled ?? true}
+                  disabled={!settings}
+                  onChange={(v) => void toggleShortcuts(v)}
+                  label="Ligar atalhos durante a chamada"
+                  note="Funcionam com o app fora de foco. Durante a chamada, a combinação deixa de funcionar nos outros programas."
+                />
+                <ShortcutRows settings={settings} onUpdated={setSettings} />
+              </div>
             ) : null}
 
             {section === "controle" ? (
@@ -262,13 +266,96 @@ export function AppSettingsDialog({ open, onClose }: { open: boolean; onClose: (
                   disabled={!settings}
                   onChange={(v) => void toggleAutoDownload(v)}
                   label="Baixar atualizações automaticamente"
-                  note="Baixa em segundo plano assim que sai uma versão nova. Instalar continua sendo com você: nunca no meio de uma chamada."
+                  note="Baixa em segundo plano assim que sai uma versão nova. Nunca instala no meio de uma chamada; com o app esquecido na bandeja, instala sozinho e volta para lá."
                 />
+                <div className="mt-4 flex items-center justify-between gap-4 bg-sheet p-5 [border-radius:var(--radius-sheet)]">
+                  <p className="text-[0.8125rem] leading-[1.5] text-ink-3">
+                    Se algo falhar, os registros de erro ajudam a descobrir o porquê. Ficam só neste computador.
+                  </p>
+                  <Button tone="secondary" onClick={() => window.myscreen.app.openLogs()}>
+                    Abrir registros
+                  </Button>
+                </div>
               </div>
             ) : null}
           </div>
         </div>
       </div>
+    </div>
+  );
+}
+
+/** As combinações dos atalhos: clicar no campo e apertar a nova. */
+function ShortcutRows({ settings, onUpdated }: { settings: AppSettings | null; onUpdated: (next: AppSettings) => void }) {
+  const [listening, setListening] = useState<ShortcutAction | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  async function save(shortcuts: Partial<AppSettings["shortcuts"]>) {
+    setListening(null);
+    const r = await window.myscreen.settings.set({ shortcuts });
+    if (r.ok) onUpdated(r.data);
+    setError(r.ok ? null : r.error);
+  }
+
+  const quiet =
+    "px-2.5 py-1.5 text-[0.8125rem] font-medium text-ink-2 transition-colors hover:text-ink disabled:opacity-45 [border-radius:var(--radius-cell)]";
+  return (
+    <div className="mt-4 bg-sheet p-5 [border-radius:var(--radius-sheet)]">
+      <ul className="space-y-2.5">
+        {SHORTCUT_ACTIONS.map((action) => {
+          const value = settings?.shortcuts[action] ?? "";
+          const active = listening === action;
+          return (
+            <li key={action} className="flex items-center gap-3">
+              <span className="min-w-0 flex-1 text-[0.875rem] text-ink">{SHORTCUT_LABEL[action]}</span>
+              <button
+                type="button"
+                disabled={!settings}
+                aria-label={`${SHORTCUT_LABEL[action]}: ${value || "desligado"}. Clique para trocar.`}
+                onClick={() => {
+                  setError(null);
+                  setListening(action);
+                }}
+                onBlur={() => setListening((cur) => (cur === action ? null : cur))}
+                onKeyDown={(e) => {
+                  if (!active) return;
+                  // Tab sai do campo; o resto é a combinação sendo escolhida.
+                  if (e.key === "Tab") return;
+                  e.preventDefault();
+                  e.stopPropagation();
+                  e.nativeEvent.stopImmediatePropagation();
+                  if (e.key === "Escape") return setListening(null);
+                  if (["Control", "Shift", "Alt", "AltGraph", "Meta"].includes(e.key)) return;
+                  const next = shortcutFromKey(e);
+                  if (next) void save({ [action]: next });
+                  else setError("Use Ctrl ou Alt com uma letra, um número ou uma tecla F1 a F24.");
+                }}
+                className={`h-9 min-w-[11rem] px-3 text-center font-mono text-[0.8125rem] transition-colors [border-radius:var(--radius-cell)] ${
+                  active ? "bg-signal-wash text-ink shadow-[0_0_0_2px_var(--color-signal)]" : "bg-band-2 text-ink hover:bg-band"
+                }`}
+              >
+                {active ? "Aperte a combinação…" : value || "Desligado"}
+              </button>
+              <button type="button" disabled={!value} onClick={() => void save({ [action]: "" })} className={quiet}>
+                Desligar
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+      {error ? (
+        <p role="alert" className="mt-3 text-[0.8125rem] text-alert">
+          {error}
+        </p>
+      ) : null}
+      <button
+        type="button"
+        disabled={!settings}
+        onClick={() => void save(DEFAULT_SHORTCUTS)}
+        className="mt-3 text-[0.8125rem] font-medium text-link hover:underline disabled:opacity-45"
+      >
+        Voltar ao padrão
+      </button>
     </div>
   );
 }

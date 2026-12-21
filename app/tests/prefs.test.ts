@@ -1,13 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_CAPTURE, DEFAULT_SYSTEM_AUDIO, parseCapture, parseSystemAudio } from "@/components/capture/capturePrefs";
+import { DEFAULT_CAPTURE, DEFAULT_SYSTEM_AUDIO, parseCapture, parseOpenScreens, parseSystemAudio } from "@/components/capture/capturePrefs";
 import { parseRecent } from "@/lib/storage";
 
 describe("parseCapture", () => {
   it("valida campo a campo", () => {
     const ok = parseCapture(
-      JSON.stringify({ resolution: "1440p", frameRate: "30", hideSelf: false, lastSourceId: "window:12:0" }),
+      JSON.stringify({ resolution: "1440p", frameRate: "30", content: "text", hideSelf: false, lastSourceId: "window:12:0" }),
     );
-    expect(ok).toEqual({ resolution: "1440p", frameRate: "30", hideSelf: false, lastSourceId: "window:12:0" });
+    expect(ok).toEqual({ resolution: "1440p", frameRate: "30", content: "text", hideSelf: false, lastSourceId: "window:12:0" });
   });
   it("valor antigo ou fora do conjunto cai no padrão", () => {
     const v = parseCapture(JSON.stringify({ resolution: "4k", frameRate: "15", lastSourceId: "javascript:1" }));
@@ -22,6 +22,14 @@ describe("parseSystemAudio", () => {
     expect(parseSystemAudio(JSON.stringify({ gainPct: 900 })).gainPct).toBe(100);
     expect(parseSystemAudio(JSON.stringify({ gainPct: 250, normalize: false })).normalize).toBe(false);
     expect(parseSystemAudio("{")).toEqual(DEFAULT_SYSTEM_AUDIO);
+  });
+});
+
+describe("telas liberadas a quem assiste", () => {
+  it("sem nada guardado, nenhuma está liberada", () => {
+    expect(parseOpenScreens(null)).toEqual([]);
+    expect(parseOpenScreens("lixo")).toEqual([]);
+    expect(parseOpenScreens(JSON.stringify(["2779098405", 3]))).toEqual(["2779098405"]);
   });
 });
 

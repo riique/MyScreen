@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useThemeState } from "@/lib/theme";
 import { THEMES, type ThemeEffect } from "@/lib/themes";
+import { isWindowVisible, onWindowVisible } from "@/lib/windowVisible";
 
 /**
  * O fundo vivo de cada pele, num canvas atrás de tudo (z-index -1, sem
@@ -50,10 +51,6 @@ function BackdropCanvas({ effect }: { effect: Exclude<ThemeEffect, "none"> }) {
 
     const loop = (now: number) => {
       raf = requestAnimationFrame(loop);
-      if (document.hidden) {
-        last = now;
-        return;
-      }
       acc += now - last;
       const dt = Math.min(now - last, 100);
       last = now;
@@ -65,13 +62,21 @@ function BackdropCanvas({ effect }: { effect: Exclude<ThemeEffect, "none"> }) {
     if (still) {
       // Alguns passos para o desenho "assentar", e para.
       for (let i = 0; i < 90; i++) draw(ctx, size, i / 30, 1 / 30);
-    } else {
-      raf = requestAnimationFrame(loop);
     }
+    // Na bandeja ou minimizada, nem um quadro.
+    const run = () => {
+      cancelAnimationFrame(raf);
+      if (still || !isWindowVisible()) return;
+      last = performance.now();
+      raf = requestAnimationFrame(loop);
+    };
+    run();
+    const offVisible = onWindowVisible(run);
     setReady(true);
     window.addEventListener("resize", resize);
     return () => {
       cancelAnimationFrame(raf);
+      offVisible();
       window.removeEventListener("resize", resize);
     };
   }, [effect]);

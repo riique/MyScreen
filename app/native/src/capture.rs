@@ -132,6 +132,63 @@ fn roots_named(sys: &sysinfo::System, names: &[String]) -> Vec<u32> {
         .collect()
 }
 
+/// Raízes que ficam de fora agora: as dadas por PID e as dos programas pelo nome.
+fn excluded_roots(sys: &sysinfo::System, pids: &[u32], names: &[String]) -> Vec<u32> {
+    let mut roots: Vec<u32> = pids.iter().map(|&p| root_pid(sys, p)).collect();
+    if !names.is_empty() {
+        roots.extend(roots_named(sys, names));
+    }
+    roots.sort_unstable();
+    roots.dedup();
+    roots
+}
+
+/// Vigia dos programas ignorados pelo nome. O Discord aberto (ou reaberto)
+/// depois de a transmissão começar é um processo que a captura não conhecia, e
+/// a voz dele ia para a sala. Olha a lista numa thread à parte, para a leitura
+/// dos processos não atrasar o som, e avisa quando ela muda.
+struct ExcludeWatch {
+    changed: Arc<AtomicBool>,
+    stop: Arc<AtomicBool>,
+}
+
+impl ExcludeWatch {
+    const EVERY: Duration = Duration::from_secs(2);
+
+    fn spawn(pids: Vec<u32>, names: Vec<String>, current: Vec<u32>) -> Self {
+        let changed = Arc::new(AtomicBool::new(false));
+        let stop = Arc::new(AtomicBool::new(false));
+        if !names.is_empty() {
+            let (c, s) = (changed.clone(), stop.clone());
+            thread::spawn(move || {
+                let mut next = Instant::now() + Self::EVERY;
+                while !s.load(Ordering::SeqCst) {
+                    thread::sleep(Duration::from_millis(100));
+                    if Instant::now() < next {
+                        continue;
+                    }
+                    if excluded_roots(&process_table(), &pids, &names) != current {
+                        c.store(true, Ordering::SeqCst);
+                        return;
+                    }
+                    next = Instant::now() + Self::EVERY;
+                }
+            });
+        }
+        Self { changed, stop }
+    }
+
+    fn changed(&self) -> bool {
+        self.changed.load(Ordering::SeqCst)
+    }
+}
+
+impl Drop for ExcludeWatch {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+    }
+}
+
 pub fn root_of(pid: u32) -> u32 {
     root_pid(&process_table(), pid)
 }
@@ -230,10 +287,16 @@ impl Drop for Loopback {
 
 /// Uma captura só: o sistema menos uma árvore (`include_tree = false`) ou só
 /// uma árvore (`include_tree = true`). Sem mixagem e sem atraso extra.
-fn capture_single(shared: &Shared, generation: u64, pid: u32, include_tree: bool) -> Result<(), String> {
+fn capture_single(
+    shared: &Shared,
+    generation: u64,
+    pid: u32,
+    include_tree: bool,
+    watch: Option<&ExcludeWatch>,
+) -> Result<(), String> {
     let mut lb = Loopback::open(pid, include_tree)?;
     let mut buf = vec![0f32; FRAMES_PER_PACKET * CHANNELS];
-    while shared.keep_going(generation) {
+    while shared.keep_going(generation) && !watch.is_some_and(ExcludeWatch::changed) {
         let _ = lb.event.wait_for_event(100);
         lb.pull()?;
         let mut peak = 0f32;
@@ -304,7 +367,12 @@ impl Drop for MixSource {
 /// Duas ou mais árvores excluídas: o Windows só sabe excluir UMA por captura.
 /// Então o caminho se inverte: uma captura por programa que tem sessão de som
 /// (menos os excluídos), misturadas aqui num relógio de 10 ms.
-fn capture_mixed(shared: &Shared, generation: u64, excluded_roots: &[u32]) -> Result<(), String> {
+fn capture_mixed(
+    shared: &Shared,
+    generation: u64,
+    excluded_roots: &[u32],
+    watch: &ExcludeWatch,
+) -> Result<(), String> {
     const PACKET: usize = FRAMES_PER_PACKET * CHANNELS;
     // 20 ms de folga por fonte antes de entrar na mistura: absorve o jitter
     // entre o relógio do Windows e o desta thread.
@@ -318,7 +386,7 @@ fn capture_mixed(shared: &Shared, generation: u64, excluded_roots: &[u32]) -> Re
     let mut buf = vec![0f32; PACKET];
     let me = std::process::id();
 
-    while shared.keep_going(generation) {
+    while shared.keep_going(generation) && !watch.changed() {
         // A cada segundo: quem tem sessão de som agora? Um jogo aberto depois
         // entra na mistura em até 1 s.
         if last_scan.elapsed() >= Duration::from_secs(1) {
@@ -398,21 +466,18 @@ fn capture_session(shared: &Shared) -> Result<(), String> {
             let Some(&pid) = config.pids.first() else {
                 return Err("nenhum processo para capturar".into());
             };
-            capture_single(shared, generation, root_pid(&sys, pid), true)
+            capture_single(shared, generation, root_pid(&sys, pid), true, None)
         }
         Mode::Exclude => {
-            let mut roots: Vec<u32> = config.pids.iter().map(|&p| root_pid(&sys, p)).collect();
-            if !config.exclude_names.is_empty() {
-                roots.extend(roots_named(&sys, &config.exclude_names));
-            }
-            roots.sort_unstable();
-            roots.dedup();
+            let roots = excluded_roots(&sys, &config.pids, &config.exclude_names);
             drop(sys);
+            // Mudou quem fica de fora: a sessão termina bem e `run` abre outra.
+            let watch = ExcludeWatch::spawn(config.pids, config.exclude_names, roots.clone());
             match roots.as_slice() {
                 // Excluir só este processo = capturar o sistema inteiro.
-                [] => capture_single(shared, generation, std::process::id(), false),
-                [one] => capture_single(shared, generation, *one, false),
-                many => capture_mixed(shared, generation, many),
+                [] => capture_single(shared, generation, std::process::id(), false, Some(&watch)),
+                [one] => capture_single(shared, generation, *one, false, Some(&watch)),
+                many => capture_mixed(shared, generation, many, &watch),
             }
         }
     }
@@ -438,5 +503,44 @@ pub fn run(shared: Arc<Shared>) {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn wait(watch: &ExcludeWatch, limit: Duration) -> bool {
+        let until = Instant::now() + limit;
+        while Instant::now() < until && !watch.changed() {
+            thread::sleep(Duration::from_millis(50));
+        }
+        watch.changed()
+    }
+
+    #[test]
+    fn vigia_avisa_quando_um_programa_ignorado_abre() {
+        // `ping` faz o papel do Discord: não estava aberto quando a captura começou.
+        let names = vec!["ping.exe".to_string()];
+        let me = vec![std::process::id()];
+        let before = excluded_roots(&process_table(), &me, &names);
+        let watch = ExcludeWatch::spawn(me.clone(), names.clone(), before.clone());
+        let mut child = std::process::Command::new("ping")
+            .args(["-n", "10", "127.0.0.1"])
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let noticed = wait(&watch, Duration::from_secs(6));
+        let now = excluded_roots(&process_table(), &me, &names);
+        let _ = child.kill();
+        let _ = child.wait();
+        assert!(noticed);
+        assert_ne!(now, before);
+    }
+
+    #[test]
+    fn vigia_sem_nomes_nunca_reinicia_a_captura() {
+        let watch = ExcludeWatch::spawn(vec![std::process::id()], Vec::new(), Vec::new());
+        assert!(!wait(&watch, Duration::from_millis(300)));
     }
 }

@@ -1,4 +1,4 @@
-# Release do app de Windows a cada push no master que suba a versão.
+# Release do app de Windows a cada push no main que suba a versão.
 #
 # - Só publica quando a versão de app/package.json ainda não tem release
 #   (tag vX.Y.Z). Push sem subir a versão roda nada além da checagem.
@@ -9,7 +9,7 @@ name: Release do app
 
 on:
   push:
-    branches: [master]
+    branches: [main]
     paths:
       - "app/**"
       - ".github/workflows/release-app.yml"
@@ -78,6 +78,19 @@ jobs:
       - name: Instalador
         if: steps.v.outputs.exists != 'true'
         run: npm run dist
+
+      # Nada é publicado sem o app ter aberto: a atualização é automática, e uma
+      # versão que não abre não tem como se consertar sozinha.
+      - name: O app abre
+        if: steps.v.outputs.exists != 'true'
+        timeout-minutes: 6
+        run: npx electron --version && npm run test:startup
+
+      - name: O instalador instala e desinstala
+        if: steps.v.outputs.exists != 'true'
+        timeout-minutes: 6
+        shell: powershell
+        run: ./tests/e2e/install.ps1
 
       - uses: actions/upload-artifact@v5
         if: inputs.so_build
