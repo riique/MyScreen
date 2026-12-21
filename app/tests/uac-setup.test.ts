@@ -30,6 +30,7 @@ it.skipIf(process.platform !== "win32")("o PowerShell recebe o caminho, o hash e
   ].join("\n");
   const exe = path.join(process.env.SystemRoot!, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
   expect(() => execFileSync(exe, uacSetupArgs(stub, source, hash, 1234, nonce).split(" "), {
-    windowsHide: true, timeout: 8000,
+    // Numa máquina recém-ligada (GitHub Actions), a primeira abertura do PowerShell passa de 8 s.
+    windowsHide: true, timeout: 40_000,
   })).toThrow(expect.objectContaining({ status: 37 }));
-});
+}, 45_000);

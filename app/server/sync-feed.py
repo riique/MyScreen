@@ -4,7 +4,7 @@
 O servidor está na rede local e o GitHub não alcança ele; então é o servidor
 que pergunta. Roda no cron (ver server/README.md), sem dependências:
 
-  */3 * * * * /usr/bin/python3 /srv/myscreen/app/server/sync-feed.py >> $HOME/myscreen-sync-feed.log 2>&1
+  * * * * * /usr/bin/python3 /srv/myscreen/app/server/sync-feed.py >> $HOME/myscreen-sync-feed.log 2>&1
 
 Só avança o feed (nunca volta versão), confere o sha512 do instalador contra o
 latest.yml e troca o latest.yml por último, de forma atômica: um cliente que lê
@@ -15,7 +15,6 @@ o feed novo sempre encontra o .exe que ele aponta. Uma versão publicada à mão
 import base64
 import fcntl
 import hashlib
-import json
 import os
 import re
 import sys
@@ -53,17 +52,13 @@ def feed_version() -> tuple:
 
 
 def newest_release() -> dict | None:
-    with get(f"https://api.github.com/repos/{REPO}/releases?per_page=30", "application/vnd.github+json") as r:
-        releases = json.load(r)
-    best = None
-    for rel in releases:
-        m = TAG.match(rel.get("tag_name", ""))
-        if not m or rel.get("draft") or rel.get("prerelease"):
-            continue
-        ver = tuple(int(x) for x in m.groups())
-        if best is None or ver > best[0]:
-            best = (ver, rel)
-    return best and {"version": best[0], **best[1]}
+    # /releases/latest redireciona para a tag mais nova. A API daria a mesma
+    # resposta, mas com cache e limite de 60 consultas por hora sem login, pouco
+    # para perguntar a cada minuto.
+    with get(f"https://github.com/{REPO}/releases/latest", "text/html") as r:
+        tag = r.geturl().rsplit("/", 1)[-1]
+    m = TAG.match(tag)
+    return {"version": tuple(int(x) for x in m.groups()), "tag": tag} if m else None
 
 
 def download(url: str, dest: str) -> None:
@@ -89,13 +84,8 @@ def main() -> int:
         return 0
 
     ver = ".".join(map(str, rel["version"]))
-    assets = {a["name"]: a["browser_download_url"] for a in rel.get("assets", [])}
     exe = f"MyScreen-Setup-{ver}.exe"
-    needed = [exe, exe + ".blockmap", "latest.yml"]
-    missing = [n for n in needed if n not in assets]
-    if missing:
-        log(f"v{ver}: release sem {', '.join(missing)}; tento de novo depois")
-        return 0
+    assets = {n: f"https://github.com/{REPO}/releases/download/{rel['tag']}/{n}" for n in (exe, exe + ".blockmap", "latest.yml")}
 
     log(f"feed {'.'.join(map(str, current))} → {ver}: baixando")
     with get(assets["latest.yml"]) as r:

@@ -2,6 +2,8 @@
 #
 # - Só publica quando a versão de app/package.json ainda não tem release
 #   (tag vX.Y.Z). Push sem subir a versão roda nada além da checagem.
+# - Testes e instalador rodam ao mesmo tempo, em máquinas separadas; só publica
+#   se os dois passarem.
 # - O feed de atualização (myscreen.haumea.fun/downloads/) NÃO recebe nada
 #   daqui: o servidor fica na rede local, então ele mesmo busca a release nova
 #   (app/server/sync-feed.py no cron) e troca o latest.yml.
@@ -28,7 +30,34 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  release:
+  versao:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      seguir: ${{ steps.v.outputs.seguir }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Versão
+        id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SO_BUILD: ${{ inputs.so_build }}
+        run: |
+          v=$(jq -r .version app/package.json)
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          if [ "$SO_BUILD" = "true" ]; then
+            echo "seguir=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::Só build: nada será publicado."
+          elif gh release view "v$v" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::notice::v$v já tem release; nada a publicar (suba a versão em app/package.json)."
+          else
+            echo "seguir=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  testes:
+    needs: versao
+    if: needs.versao.outputs.seguir == 'true'
     runs-on: windows-latest
     defaults:
       run:
@@ -37,82 +66,115 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      - name: Versão
-        id: v
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          v=$(node -p "require('./package.json').version")
-          echo "version=$v" >> "$GITHUB_OUTPUT"
-          if [ "${{ inputs.so_build }}" = "true" ]; then
-            echo "::notice::Só build: nada será publicado."
-          elif gh release view "v$v" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "exists=true" >> "$GITHUB_OUTPUT"
-            echo "::notice::v$v já tem release; nada a publicar (suba a versão em app/package.json)."
-          fi
-
       - uses: actions/setup-node@v5
-        if: steps.v.outputs.exists != 'true'
         with:
           node-version: 24
           cache: npm
           cache-dependency-path: app/package-lock.json
 
       - name: Rust
-        if: steps.v.outputs.exists != 'true'
         run: rustup toolchain install stable --profile minimal && rustup default stable
 
+      # Mesmo cache do job do instalador, que é quem grava.
       - uses: Swatinem/rust-cache@v2
-        if: steps.v.outputs.exists != 'true'
         with:
           workspaces: app/native
+          shared-key: release
+          save-if: false
 
       - name: Dependências
-        if: steps.v.outputs.exists != 'true'
         run: npm ci
 
       - name: Testes
-        if: steps.v.outputs.exists != 'true'
         run: npm run check
-
-      - name: Instalador
-        if: steps.v.outputs.exists != 'true'
-        run: npm run dist
 
       # Nada é publicado sem o app ter aberto: a atualização é automática, e uma
       # versão que não abre não tem como se consertar sozinha.
       - name: O app abre
-        if: steps.v.outputs.exists != 'true'
         timeout-minutes: 6
-        run: npx electron --version && npm run test:startup
+        run: npm run build:native && npm run build && npx electron --version && npm run test:startup
 
-      - name: O instalador instala e desinstala
-        if: steps.v.outputs.exists != 'true'
+  instalador:
+    needs: versao
+    if: needs.versao.outputs.seguir == 'true'
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: app
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - name: Rust
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app/native
+          shared-key: release
+
+      # O Rust compila enquanto o npm instala; o dist reaproveita o resultado.
+      - name: Dependências
+        run: |
+          cargo build --release --locked --manifest-path native/Cargo.toml & rust=$!
+          npm ci
+          wait $rust
+
+      - name: Instalador
+        run: npm run dist
+
+      - name: O instalador instala, abre e desinstala
         timeout-minutes: 6
         shell: powershell
         run: ./tests/e2e/install.ps1
 
       - uses: actions/upload-artifact@v5
-        if: inputs.so_build
         with:
           name: instalador
-          path: app/release/MyScreen-Setup-*.exe
+          path: |
+            app/release/MyScreen-Setup-*.exe
+            app/release/MyScreen-Setup-*.exe.blockmap
+            app/release/latest.yml
+          if-no-files-found: error
+          compression-level: 0
           retention-days: 3
 
+  publicar:
+    needs: [versao, testes, instalador]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/download-artifact@v5
+        with:
+          name: instalador
+          path: release
+
       - name: Release no GitHub
-        if: steps.v.outputs.exists != 'true' && !inputs.so_build
         env:
           GH_TOKEN: ${{ github.token }}
-          V: ${{ steps.v.outputs.version }}
+          V: ${{ needs.versao.outputs.version }}
+          SO_BUILD: ${{ inputs.so_build }}
         run: |
-          test -f "release/MyScreen-Setup-$V.exe"
+          files=("release/MyScreen-Setup-$V.exe" "release/MyScreen-Setup-$V.exe.blockmap" release/latest.yml)
+          ls -l "${files[@]}"
+          # O arquivo que vai para a release é o que o latest.yml promete.
+          test "$(openssl dgst -sha512 -binary "${files[0]}" | base64 -w0)" = "$(sed -n 's/^sha512: //p' release/latest.yml)"
           git log -1 --format=%B | grep -v '^Co-Authored-By:' > notes.md
           printf '\nInstalador para Windows x64, sem assinatura digital. Quem já usa o MyScreen recebe esta versão pela atualização automática.\n' >> notes.md
+          if [ "$SO_BUILD" = "true" ]; then
+            echo "::notice::Só build: release não criada."
+            exit 0
+          fi
           gh release create "v$V" \
             --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
             --title "MyScreen $V para Windows" \
             --notes-file notes.md \
-            "release/MyScreen-Setup-$V.exe" \
-            "release/MyScreen-Setup-$V.exe.blockmap" \
-            release/latest.yml
+            "${files[@]}"
