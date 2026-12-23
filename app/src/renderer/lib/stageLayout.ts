@@ -60,10 +60,18 @@ export function dropTarget(px: number, py: number, w: number, h: number, allowCe
 
 export const MINI_GAP = 8;
 export const MINI_MARGIN = 12;
+/** Largura mínima do palco para reservar uma coluna lateral sem esmagar o vídeo. */
+export const MINI_DOCK_MIN_STAGE_W = 640;
 
 /** Largura de cada miniatura: acompanha o palco, dentro de um limite. */
 export function miniWidth(stageW: number): number {
   return Math.round(clamp(stageW * 0.16, 132, 260));
+}
+
+/** Espaço horizontal reservado na lateral quando as miniaturas ficam ao lado do destaque. */
+export function miniDockWidth(stageW: number): number {
+  if (stageW < MINI_DOCK_MIN_STAGE_W) return 0;
+  return miniWidth(stageW) + MINI_MARGIN + MINI_GAP;
 }
 
 /** Quantas miniaturas 16:9 cabem empilhadas na altura do palco (ao menos uma). */

@@ -5,6 +5,7 @@ import {
   clampZoom,
   dropTarget,
   miniCapacity,
+  miniDockWidth,
   miniWidth,
   panBy,
   parseCorner,
@@ -69,6 +70,13 @@ describe("miniaturas", () => {
     expect(miniWidth(400)).toBe(132);
     expect(miniWidth(1200)).toBe(192);
     expect(miniWidth(4000)).toBe(260);
+  });
+
+  it("reserva coluna lateral em palcos largos e volta a flutuar em telas estreitas", () => {
+    expect(miniDockWidth(400)).toBe(0);
+    expect(miniDockWidth(639)).toBe(0);
+    expect(miniDockWidth(640)).toBe(miniWidth(640) + 20);
+    expect(miniDockWidth(1920)).toBe(280);
   });
 
   it("empilha só o que cabe, e sempre ao menos uma", () => {

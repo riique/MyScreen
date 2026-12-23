@@ -108,6 +108,7 @@ import {
   ZOOM_MAX,
   dropTarget,
   miniCapacity,
+  miniDockWidth,
   miniWidth,
   panBy,
   readMiniCorner,
@@ -1344,7 +1345,6 @@ export function ConferenceStage({
     writeMiniHidden(hidden);
   }, []);
   const miniTiles = showFocus ? allTiles.filter((t) => !focusKeys.includes(tileKey(t))) : [];
-  const stageAvoid: Corner | null = miniTiles.length > 0 && !miniHidden ? miniCorner : null;
 
   const stageRef = useRef<HTMLDivElement>(null);
   const [stageBox, setStageBox] = useState({ w: 0, h: 0 });
@@ -1358,6 +1358,12 @@ export function ConferenceStage({
     observer.observe(el);
     return () => observer.disconnect();
   }, []);
+
+  const showMiniDock = miniTiles.length > 0;
+  const dockSideW = showMiniDock && !miniHidden ? miniDockWidth(stageBox.w) : 0;
+  const dockLeftW = dockSideW > 0 && miniCorner.endsWith("left") ? dockSideW : 0;
+  const dockRightW = dockSideW > 0 && miniCorner.endsWith("right") ? dockSideW : 0;
+  const stageAvoid: Corner | null = showMiniDock && dockSideW === 0 ? miniCorner : null;
 
   const [drag, setDrag] = useState<StageDrag | null>(null);
   const dragCleanup = useRef<(() => void) | null>(null);
@@ -1760,32 +1766,35 @@ export function ConferenceStage({
         style={{ height: callFullscreen ? "100%" : callH }}
       >
         <div ref={stageRef} className="absolute inset-y-0 left-0 flex" style={{ right: statsOpen ? STATS_W : 0 }}>
-          {showFocus && focusTiles.length > 1 ? (
-            <div className="flex min-h-0 min-w-0 flex-1 p-2">
-              <SplitStage tiles={focusTiles} tileProps={tileProps} onExit={() => setPinned([])} />
-            </div>
-          ) : showFocus && focus ? (
-            <Tile trackRef={focus} variant="stage" onActivate={() => setView("grid")} {...tileProps} />
-          ) : allTiles.length > 0 ? (
-            <div className="flex min-h-0 min-w-0 flex-1 px-4 pt-3 pb-20">
-              <CameraGrid
-                tiles={allTiles}
-                tileProps={tileProps}
-                onPick={(key) => {
-                  setPinned([key]);
-                  setView("focus");
-                }}
-              />
-            </div>
-          ) : (
-            <EmptyStage onShare={() => setIsShareDialogOpen(true)} />
-          )}
+          <div className="relative flex min-h-0 min-w-0 flex-1">
+            {showFocus && focusTiles.length > 1 ? (
+              <div className="flex min-h-0 min-w-0 flex-1 p-2">
+                <SplitStage tiles={focusTiles} tileProps={tileProps} onExit={() => setPinned([])} />
+              </div>
+            ) : showFocus && focus ? (
+              <Tile trackRef={focus} variant="stage" onActivate={() => setView("grid")} {...tileProps} />
+            ) : allTiles.length > 0 ? (
+              <div className="flex min-h-0 min-w-0 flex-1 px-4 pt-3 pb-20">
+                <CameraGrid
+                  tiles={allTiles}
+                  tileProps={tileProps}
+                  onPick={(key) => {
+                    setPinned([key]);
+                    setView("focus");
+                  }}
+                />
+              </div>
+            ) : (
+              <EmptyStage onShare={() => setIsShareDialogOpen(true)} />
+            )}
+          </div>
 
-          {miniTiles.length > 0 ? (
+          {showMiniDock ? (
             <MiniDock
               tiles={miniTiles}
               corner={miniCorner}
               hidden={miniHidden}
+              docked={dockSideW > 0}
               stage={stageBox}
               awake={awake}
               tileProps={tileProps}
@@ -1846,7 +1855,7 @@ export function ConferenceStage({
             "absolute bottom-4 z-30 flex justify-center px-3 transition-[opacity,transform] duration-200 ease-out",
             awake ? "opacity-100" : "pointer-events-none translate-y-2 opacity-0",
           )}
-          style={{ left: 0, right: statsOpen ? STATS_W : 0 }}
+          style={{ left: dockLeftW, right: (statsOpen ? STATS_W : 0) + dockRightW }}
         >
           <MediaControls
             isMicOn={isMicOn}
@@ -2563,6 +2572,7 @@ function MiniDock({
   tiles,
   corner,
   hidden,
+  docked,
   stage,
   awake,
   tileProps,
@@ -2575,6 +2585,8 @@ function MiniDock({
   tiles: TrackReferenceOrPlaceholder[];
   corner: Corner;
   hidden: boolean;
+  /** Em palco largo, as miniaturas ficam numa coluna ao lado em vez de cobrir o vídeo. */
+  docked: boolean;
   stage: { w: number; h: number };
   awake: boolean;
   tileProps: TileShared;
@@ -2617,8 +2629,23 @@ function MiniDock({
   return (
     <div
       aria-label="Miniaturas"
-      className={cn("absolute z-20 flex gap-2", top ? "flex-col" : "flex-col-reverse", right ? "items-end" : "items-start")}
-      style={{ ...cornerStyle(corner, MINI_MARGIN), gap: MINI_GAP }}
+      className={cn(
+        "z-20 flex shrink-0",
+        top ? "flex-col" : "flex-col-reverse",
+        right ? "items-end" : docked ? "order-first items-start" : "items-start",
+        docked ? "h-full" : "absolute",
+      )}
+      style={
+        docked
+          ? {
+              gap: MINI_GAP,
+              paddingTop: MINI_MARGIN,
+              paddingBottom: MINI_MARGIN,
+              paddingLeft: right ? MINI_GAP : MINI_MARGIN,
+              paddingRight: right ? MINI_MARGIN : MINI_GAP,
+            }
+          : { ...cornerStyle(corner, MINI_MARGIN), gap: MINI_GAP }
+      }
     >
       <div
         className={cn(
