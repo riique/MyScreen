@@ -1,3 +1,4 @@
+import { THIS_DEVICE } from "@/lib/device";
 import { Component, type ErrorInfo, type ReactNode } from "react";
 
 /** Um erro na interface vira uma tela com saída, nunca uma janela em branco. */
@@ -21,7 +22,7 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, { failed: 
         <div role="alert" className="flex flex-1 flex-col items-center justify-center gap-4 px-6 text-center">
           <h1 className="text-[1.25rem] font-bold">Algo deu errado no MyScreen</h1>
           <p className="max-w-[44ch] text-[0.875rem] leading-[1.5] text-ink-2">
-            Se você estava numa sala, saiu dela. Recarregue para voltar. O erro ficou registrado neste computador.
+            Se você estava numa sala, saiu dela. Recarregue para voltar. O erro ficou registrado neste {THIS_DEVICE}.
           </p>
           <div className="flex gap-2">
             <button

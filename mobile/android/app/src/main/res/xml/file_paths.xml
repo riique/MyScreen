@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <cache-path name="recebidos" path="recebidos/" />
+    <cache-path name="atualizacao" path="atualizacao/" />
+    <cache-path name="registros" path="registros/" />
+</paths>

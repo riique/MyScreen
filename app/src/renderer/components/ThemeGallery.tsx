@@ -1,5 +1,6 @@
 import { Check, Lock, Monitor } from "lucide-react";
 import { THEME_LIST, themeSwatch, THEMES, type ThemeChoice, type ThemeDef, type ThemeId } from "@/lib/themes";
+import { SYSTEM_NAME } from "@/lib/device";
 import { cn } from "@/lib/utils";
 
 /**
@@ -16,7 +17,7 @@ export function ThemeGallery({
 }: {
   value: ThemeChoice | null;
   onChange: (value: ThemeChoice) => void;
-  /** Mostrar "Seguir o Windows" (só faz sentido para o próprio app). */
+  /** Mostrar "Seguir o Windows" (ou o Android) (só faz sentido para o próprio app). */
   includeSystem?: boolean;
   disabled?: boolean;
   /** O tema travado por outra pessoa, marcado com cadeado. */
@@ -47,7 +48,7 @@ export function ThemeGallery({
           )}
         >
           <Monitor aria-hidden size={22} strokeWidth={1.75} className="text-ink-2" />
-          <span className="text-[0.875rem] font-semibold text-ink">Seguir o Windows</span>
+          <span className="text-[0.875rem] font-semibold text-ink">Seguir o {SYSTEM_NAME}</span>
           <span className="text-[0.75rem] text-ink-3">Claro ou escuro, como o sistema.</span>
         </button>
       ) : null}

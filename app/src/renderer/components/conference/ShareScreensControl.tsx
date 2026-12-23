@@ -2,6 +2,7 @@ import { LoaderCircle, Lock, LockOpen, Monitor, SlidersHorizontal } from "lucide
 import { useEffect, useRef, useState } from "react";
 import type { CaptureSource } from "@shared/ipc";
 import { screenKey } from "@shared/shareScreens";
+import { MOBILE } from "@/lib/device";
 import { cn } from "@/lib/utils";
 
 /**
@@ -74,7 +75,7 @@ export function ShareScreensControl({
         <div
           role="dialog"
           aria-label="Telas"
-          className="absolute bottom-full left-1/2 z-30 mb-4 w-[22rem] -translate-x-1/2 bg-sheet shadow-overlay [border-radius:var(--radius-cell)]"
+          className="dock-pop absolute bottom-full left-1/2 z-30 mb-4 w-[22rem] -translate-x-1/2 bg-sheet shadow-overlay [border-radius:var(--radius-cell)]"
         >
           <div className="border-b border-rule px-4 py-3">
             <p className="text-[0.875rem] font-semibold text-ink">Trocar a tela no ar</p>
@@ -148,7 +149,7 @@ export function ShareScreensControl({
               className="flex h-9 w-full items-center gap-2 px-2 text-left text-[0.8125rem] font-medium text-ink transition-colors hover:bg-band [border-radius:var(--radius-cell)]"
             >
               <SlidersHorizontal size={15} strokeWidth={1.75} aria-hidden className="shrink-0 text-ink-2" />
-              Mudar fonte, janela ou qualidade…
+              {MOBILE ? "Mudar a fonte ou a qualidade…" : "Mudar fonte, janela ou qualidade…"}
             </button>
           </div>
         </div>

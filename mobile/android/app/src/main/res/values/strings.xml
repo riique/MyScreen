@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">MyScreen</string>
+    <string name="control_service_label">MyScreen: controle remoto</string>
+    <string name="control_service_summary">Deixa quem você permitir tocar e digitar neste aparelho durante uma chamada.</string>
+    <string name="control_service_description">Durante uma chamada do MyScreen com a sua tela no ar, a pessoa que você permitir pode tocar, arrastar e digitar neste aparelho.\n\nNada acontece sem o seu toque em “Permitir” (ou a senha de acesso direto, se você criar uma). Fora de um controle, o serviço não lê nem faz nada. Para encerrar na hora, toque em “Parar” no topo da tela ou na notificação.</string>
+</resources>

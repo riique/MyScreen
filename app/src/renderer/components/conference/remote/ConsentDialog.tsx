@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { RemoteConsentRequest } from "@shared/ipc";
 import { CONSENT_TIMEOUT_MS } from "@shared/remote/protocol";
+import { MOBILE, THIS_DEVICE } from "@/lib/device";
 import { PANIC_SHORTCUT_LABEL } from "./labels";
 
 /**
@@ -44,11 +45,11 @@ export function ConsentDialog({
         aria-modal="true"
         aria-labelledby="rc-consent-title"
         aria-describedby="rc-consent-body"
-        className="w-full max-w-[30rem] bg-paper shadow-overlay [border-radius:var(--radius-sheet)]"
+        className="w-full max-w-[30rem] overflow-hidden bg-paper shadow-overlay [border-radius:var(--radius-sheet)]"
       >
         <div className="px-6 pt-5 pb-2">
           <h2 id="rc-consent-title" className="text-[1.0625rem] font-semibold tracking-[-0.015em] text-ink">
-            {name} quer controlar seu computador
+            {name} quer controlar seu {THIS_DEVICE}
           </h2>
           <p className="mt-0.5 font-mono text-[0.75rem] text-ink-3">
             {name} · {suffix}
@@ -56,16 +57,27 @@ export function ConsentDialog({
         </div>
         <div id="rc-consent-body" className="space-y-3 px-6 py-4 text-[0.875rem] leading-[1.55] text-ink-2">
           <p>
-            {name} vai poder mover o mouse e digitar na tela <strong className="text-ink">“{request.sourceName}”</strong>.
-            Você vê tudo o que acontece e pode parar a qualquer momento com{" "}
-            <kbd className="font-mono text-[0.8125rem] text-ink">{PANIC_SHORTCUT_LABEL}</kbd> ou pelo botão vermelho no topo da
-            tela.
+            {MOBILE ? (
+              <>
+                {name} vai poder tocar e digitar em qualquer app deste aparelho. Você vê tudo o que acontece e pode parar a
+                qualquer momento em <strong className="text-ink">Parar</strong>, no topo da tela ou na notificação.
+              </>
+            ) : (
+              <>
+                {name} vai poder mover o mouse e digitar na tela{" "}
+                <strong className="text-ink">“{request.sourceName}”</strong>. Você vê tudo o que acontece e pode parar a
+                qualquer momento com <kbd className="font-mono text-[0.8125rem] text-ink">{PANIC_SHORTCUT_LABEL}</kbd> ou
+                pelo botão vermelho no topo da tela.
+              </>
+            )}
           </p>
           <p className="text-[0.8125rem] text-ink-3">
-            Janelas de administrador, a tela de bloqueio e o Ctrl+Alt+Del ficam fora do alcance.
+            {MOBILE
+              ? "O próprio MyScreen e a tela de bloqueio ficam fora do alcance. Bloquear o aparelho encerra o controle."
+              : "Janelas de administrador, a tela de bloqueio e o Ctrl+Alt+Del ficam fora do alcance."}
           </p>
         </div>
-        <div className="mt-4 flex items-center justify-between gap-3 bg-sheet px-6 py-3.5">
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 bg-sheet px-6 py-3.5">
           <span className="font-mono text-[0.75rem] text-ink-3 [font-variant-numeric:tabular-nums]" aria-live="off">
             Recusa sozinho em {left} s
           </span>

@@ -1,3 +1,5 @@
+import { MOBILE } from "@/lib/device";
+
 /**
  * A última escolha de captura, perguntada no diálogo de compartilhar tela.
  * `localStorage` porque é preferência da pessoa nesta máquina, não da sala.
@@ -22,8 +24,9 @@ export type CaptureSettings = {
 };
 
 export const DEFAULT_CAPTURE: CaptureSettings = {
-  resolution: "1080p",
-  frameRate: "60",
+  // No celular a tela é codificada duas vezes (captura e envio): mais que isto esquenta e gasta bateria.
+  resolution: MOBILE ? "720p" : "1080p",
+  frameRate: MOBILE ? "30" : "60",
   content: "motion",
   hideSelf: true,
   lastSourceId: null,

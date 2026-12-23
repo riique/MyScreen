@@ -49,7 +49,7 @@ import {
   type MediaPrefs,
   type ScreenResolution,
 } from "@shared/media";
-import { ATTR_UAC, ATTR_UNATTENDED, ATTR_VERSION, RC_VERSION } from "@shared/remote/protocol";
+import { ATTR_OS, ATTR_UAC, ATTR_UNATTENDED, ATTR_VERSION, RC_VERSION } from "@shared/remote/protocol";
 import {
   ATTR_SHARE_SCREENS,
   TOPIC_SHARE_SWITCH,
@@ -73,7 +73,9 @@ import { TrackStatsDropdown } from "./TrackStatsDropdown";
 import { AdminAccessDialog } from "./remote/AdminAccessDialog";
 import { ConsentDialog } from "./remote/ConsentDialog";
 import { ControlOverlay } from "./remote/ControlOverlay";
+import { ControlPermissionDialog } from "./remote/ControlPermission";
 import { SecureDesktop } from "./remote/SecureDesktop";
+import { ControllingLabel, TouchSurface } from "./remote/TouchSurface";
 import { useRemoteAdminHost } from "./remote/useRemoteAdminHost";
 import { ControllingPill, ControlToolbar } from "./remote/ControlToolbar";
 import { PANIC_SHORTCUT_LABEL } from "./remote/labels";
@@ -99,6 +101,7 @@ import {
 } from "@/components/capture/capturePrefs";
 import { LogoMark } from "@/components/Logo";
 import { buttonClass } from "@/components/sheet";
+import { MOBILE, SYSTEM_NAME, SYSTEM_SOUND } from "@/lib/device";
 import { cn } from "@/lib/utils";
 import {
   CORNERS,
@@ -123,7 +126,7 @@ import {
 } from "@/lib/stageLayout";
 import { probeEncoders } from "@/lib/codecProbe";
 import { VideoDemand, wantForWidth, type Want } from "@/lib/videoDemand";
-import { useWindowVisible } from "@/lib/windowVisible";
+import { isWindowVisible, useWindowVisible } from "@/lib/windowVisible";
 import { chooseScreenCodec, isSvcCodec } from "@shared/codec";
 import { usePlatform } from "@/platform";
 import {
@@ -131,6 +134,7 @@ import {
   Columns2,
   ExternalLink,
   KeyRound,
+  LayoutGrid,
   LoaderCircle,
   Lock,
   Maximize2,
@@ -138,6 +142,7 @@ import {
   MicOff,
   MonitorUp,
   MoreHorizontal,
+  MessageSquare,
   MousePointer2,
   PictureInPicture2,
   Pin,
@@ -427,7 +432,8 @@ export function ConferenceStage({
   useEffect(() => {
     const fresh = chat.chatMessages.slice(notifiedCount.current);
     notifiedCount.current = chat.chatMessages.length;
-    if (document.hasFocus()) return;
+    // No Android a página se acha em foco até com o app atrás de outro.
+    if (MOBILE ? isWindowVisible() : document.hasFocus()) return;
     for (const msg of fresh) {
       if (msg.from?.isLocal) continue;
       window.myscreen.room.notify(`${msg.from?.name || "Participante"} no chat`, msg.message.slice(0, 300));
@@ -489,6 +495,7 @@ export function ConferenceStage({
 
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isShareDialogOpen, setIsShareDialogOpen] = useState(false);
+  const [permissionOpen, setPermissionOpen] = useState(false);
   const [controlError, setControlError] = useState<string | null>(null);
   const [pinned, setPinned] = useState<string[]>([]);
   const [unstableConnection, setUnstableConnection] = useState(false);
@@ -528,12 +535,16 @@ export function ConferenceStage({
           .get(key.slice(0, cut))
           ?.getTrackPublication(key.slice(cut + 1) as Track.Source);
         if (publication instanceof RemoteTrackPublication) {
-          publication.setVideoQuality(want === "high" ? VideoQuality.HIGH : VideoQuality.LOW);
+          publication.setEnabled(want !== "off");
+          if (want !== "off") publication.setVideoQuality(want === "high" ? VideoQuality.HIGH : VideoQuality.LOW);
         }
       }),
     [room],
   );
   useEffect(() => () => demand.dispose(), [demand]);
+  // Celular com outro app na frente: o vídeo que ninguém vê não gasta internet nem bateria.
+  const appVisible = useWindowVisible();
+  useEffect(() => demand.setBackground(MOBILE && !appVisible), [demand, appVisible]);
   const recordingKeys = recording.recordings.map((r) => r.key).join("|");
   useEffect(() => {
     const keys = recordingKeys ? recordingKeys.split("|") : [];
@@ -639,7 +650,7 @@ export function ConferenceStage({
 
   useEffect(() => {
     const offError = window.myscreen.audio.onError((message) =>
-      setScreenShareError(`O som do PC falhou e está tentando de novo: ${message}`),
+      setScreenShareError(`O ${SYSTEM_SOUND} falhou e está tentando de novo: ${message}`),
     );
     const offPause = window.myscreen.room.onAudioPauseChanged(setAudioPaused);
     return () => {
@@ -773,7 +784,7 @@ export function ConferenceStage({
       } catch (error) {
         console.error("Erro ao abrir o som do PC:", error);
         stopSystemAudio();
-        setScreenShareError(`Não foi possível abrir o som do PC (${getErrorMessage(error)}). A tela está no ar sem ele.`);
+        setScreenShareError(`Não foi possível abrir o ${SYSTEM_SOUND} (${getErrorMessage(error)}). A tela está no ar sem ele.`);
       }
     },
     [platform, localParticipant, stopSystemAudio],
@@ -1184,6 +1195,16 @@ export function ConferenceStage({
     [localParticipant, room],
   );
 
+  /** Frontal ↔ traseira: a primeira câmera que olha para o outro lado. */
+  const flipCamera = useCallback(() => {
+    const now = localParticipant.getTrackPublication(Track.Source.Camera)?.track?.mediaStreamTrack.getSettings();
+    const back = now?.facingMode === "environment";
+    const next =
+      devices.videoInputs.find((d) => (back ? /front/i : /back/i).test(d.label)) ??
+      devices.videoInputs.find((d) => d.deviceId !== now?.deviceId);
+    if (next) void applyMediaSettings({ videoInputId: next.deviceId });
+  }, [localParticipant, devices.videoInputs, applyMediaSettings]);
+
   const handleLeave = useCallback(() => {
     endSharing();
     void room.disconnect();
@@ -1258,7 +1279,8 @@ export function ConferenceStage({
   // Transmissão de que saí não toma o destaque sozinha; fica na faixa, com "Voltar".
   const isLeftShare = (t: TrackReferenceOrPlaceholder) =>
     t.source === Track.Source.ScreenShare && !t.participant.isLocal && leftShares.left.has(t.participant.identity);
-  const autoFocus = screenShareRefs.find((t) => !isLeftShare(t));
+  // No celular a própria tela não toma o destaque: seria um espelho dentro do outro.
+  const autoFocus = screenShareRefs.find((t) => !isLeftShare(t) && !(MOBILE && t.participant.isLocal));
   const focusTiles = pinnedTiles.length > 0 ? pinnedTiles : autoFocus ? [autoFocus] : [];
   // Sem destaque, as transmissões deixadas entram na grade junto das câmeras.
   const gridTiles = [...screenShareRefs.filter(isLeftShare), ...cameraTiles];
@@ -1277,21 +1299,40 @@ export function ConferenceStage({
 
   /* Altura da chamada: a divisória entre a chamada e o chat arrasta (e as
      setas do teclado mexem nela). Fica guardada para a próxima sala. */
-  const [callH, setCallH] = useState(readCallHeight);
+  const [wantedH, setCallH] = useState(readCallHeight);
+  const [viewport, setViewport] = useState({ w: window.innerWidth, h: window.innerHeight });
   const clampCallH = useCallback(
-    (h: number) => Math.round(Math.max(CALL_MIN_H, Math.min(window.innerHeight - 48 - CHAT_MIN_H, h))),
-    [],
+    (h: number) => Math.round(Math.max(CALL_MIN_H, Math.min(viewport.h - 48 - CHAT_MIN_H, h))),
+    [viewport.h],
   );
+  // A altura escolhida fica guardada: a janela (ou o teclado do celular) aperta só o que se vê.
+  const callH = clampCallH(wantedH);
+  /* Celular deitado: não há altura para os dois. A chamada toma a tela e o chat
+     abre ao lado, pelo botão dele. */
+  const short = MOBILE && viewport.w > viewport.h && viewport.w * 0.62 > viewport.h - 48;
+  const [sideChat, setSideChat] = useState(false);
+  const seenChat = useRef(chatCount);
+  if (sideChat || !short) seenChat.current = chatCount;
+  const unseenChat = chatCount - seenChat.current;
   const dragRef = useRef<{ y: number; h: number } | null>(null);
   useEffect(() => {
-    const onResize = () => setCallH((h) => clampCallH(h));
+    const onResize = () => setViewport({ w: window.innerWidth, h: window.innerHeight });
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
-  }, [clampCallH]);
+  }, []);
+  useEffect(
+    () =>
+      window.myscreen.mobile?.onBack(() => {
+        if (!sideChat || !short) return false;
+        setSideChat(false);
+        return true;
+      }),
+    [sideChat, short],
+  );
   useEffect(() => {
-    const t = setTimeout(() => writeCallHeight(callH), 300);
+    const t = setTimeout(() => writeCallHeight(wantedH), 300);
     return () => clearTimeout(t);
-  }, [callH]);
+  }, [wantedH]);
 
   /* Os controles da chamada só aparecem com o mouse mexendo sobre ela; parado
      um instante (ou fora dela), somem. Com um menu deles aberto, ou o mouse em
@@ -1309,6 +1350,11 @@ export function ConferenceStage({
     setAwake(true);
     sleepSoon();
   }, [sleepSoon]);
+  // Controlando pelo toque, cada toque é do outro lado: a doca só vem quando pedida.
+  const touchControlling = MOBILE && remoteViewer.state.phase === "active";
+  useEffect(() => {
+    if (touchControlling) setAwake(false);
+  }, [touchControlling]);
   useEffect(() => {
     sleepSoon();
     return () => clearTimeout(idleTimer.current);
@@ -1359,7 +1405,7 @@ export function ConferenceStage({
     return () => observer.disconnect();
   }, []);
 
-  const showMiniDock = miniTiles.length > 0;
+  const showMiniDock = miniTiles.length > 0 && !touchControlling;
   const dockSideW = showMiniDock && !miniHidden ? miniDockWidth(stageBox.w) : 0;
   const dockLeftW = dockSideW > 0 && miniCorner.endsWith("left") ? dockSideW : 0;
   const dockRightW = dockSideW > 0 && miniCorner.endsWith("right") ? dockSideW : 0;
@@ -1637,6 +1683,8 @@ export function ConferenceStage({
   );
 
   const callRef = useRef<HTMLElement>(null);
+  // O que ocupa a direita da chamada: as estatísticas (que num celular em pé a cobrem) ou o chat.
+  const rightW = statsOpen && viewport.w >= 700 ? STATS_W : short && sideChat ? SIDE_CHAT_W : 0;
   const callFullscreen = fullscreenEl !== null && fullscreenEl === callRef.current;
 
   /* Tela cheia de um quadro é a da chamada com ele no destaque: as outras
@@ -1656,7 +1704,11 @@ export function ConferenceStage({
     [focusKeysJoined, toggleFullscreen],
   );
 
+  const rcTarget = remoteViewer.state.phase === "active" ? remoteViewer.state.target : null;
+  const targetIsAndroid = participants.find((p) => p.identity === rcTarget)?.attributes[ATTR_OS] === "android";
+
   const tileProps: TileShared = {
+    onShowCall: wake,
     demand,
     awake,
     stageFullscreen: callFullscreen,
@@ -1692,7 +1744,7 @@ export function ConferenceStage({
       <header className="app-drag titlebar-pad flex h-12 shrink-0 items-center justify-between gap-3 bg-band-2 pl-4">
         <div className="flex min-w-0 items-center gap-3">
           <LogoMark live={isScreenSharing} className="size-[22px]" />
-          <span className="text-[0.9375rem] font-bold tracking-[-0.01em] text-ink">MyScreen</span>
+          <span className="text-[0.9375rem] font-bold tracking-[-0.01em] text-ink max-sm:hidden">MyScreen</span>
           <span
             role="img"
             aria-label={reconnecting ? "Reconectando" : unstableConnection ? "Rede instável" : "Conectado"}
@@ -1718,7 +1770,7 @@ export function ConferenceStage({
           />
         </div>
 
-        <div className="flex shrink-0 items-center gap-1">
+        <div className="flex shrink-0 items-center gap-1 max-sm:min-w-0 max-sm:shrink">
           {remoteHost.session ? (
             <ControlledPill
               name={remoteHost.session.name}
@@ -1738,8 +1790,11 @@ export function ConferenceStage({
               onClick={() => setIsRecordOpen(true)}
             />
           ) : null}
-          {remoteViewer.state.phase === "active" ? (
+          {remoteViewer.state.phase === "active" && MOBILE ? <ControllingLabel state={remoteViewer.state} /> : null}
+          {remoteViewer.state.phase === "active" && !MOBILE ? (
             <ControllingPill
+              send={remoteViewer.send}
+              android={targetIsAndroid}
               state={remoteViewer.state}
               textOpen={rcTextOpen}
               onToggleText={() => setRcTextOpen((v) => !v)}
@@ -1755,17 +1810,19 @@ export function ConferenceStage({
       <section
         ref={callRef}
         aria-label="Chamada"
-        onPointerMove={wake}
-        onPointerDown={wake}
-        onPointerLeave={() => {
+        onPointerMove={touchControlling ? undefined : wake}
+        onPointerDown={touchControlling ? undefined : wake}
+        onPointerLeave={(event) => {
+          // O dedo "sai" a cada toque: quem apaga os controles é o tempo.
+          if (event.pointerType === "touch") return;
           clearTimeout(idleTimer.current);
           overDock.current = false;
           setAwake(false);
         }}
         className={cn("relative z-10 shrink-0 bg-monitor", !awake && showFocus && "cursor-none")}
-        style={{ height: callFullscreen ? "100%" : callH }}
+        style={{ height: callFullscreen ? "100%" : short ? viewport.h - 48 : callH }}
       >
-        <div ref={stageRef} className="absolute inset-y-0 left-0 flex" style={{ right: statsOpen ? STATS_W : 0 }}>
+        <div ref={stageRef} className="absolute inset-y-0 left-0 flex" style={{ right: rightW }}>
           <div className="relative flex min-h-0 min-w-0 flex-1">
             {showFocus && focusTiles.length > 1 ? (
               <div className="flex min-h-0 min-w-0 flex-1 p-2">
@@ -1789,6 +1846,7 @@ export function ConferenceStage({
             )}
           </div>
 
+          {/* Controlando pelo toque, as miniaturas tapariam a tela remota e a barra. */}
           {showMiniDock ? (
             <MiniDock
               tiles={miniTiles}
@@ -1816,7 +1874,7 @@ export function ConferenceStage({
           <aside
             aria-label="Estatísticas do fluxo"
             className="absolute inset-y-0 right-0 z-20 flex flex-col bg-sheet text-ink"
-            style={{ width: STATS_W }}
+            style={{ width: Math.min(STATS_W, viewport.w) }}
           >
             <div className="min-h-0 flex-1 overflow-y-auto p-4">
               <StatsPicker
@@ -1855,7 +1913,7 @@ export function ConferenceStage({
             "absolute bottom-4 z-30 flex justify-center px-3 transition-[opacity,transform] duration-200 ease-out",
             awake ? "opacity-100" : "pointer-events-none translate-y-2 opacity-0",
           )}
-          style={{ left: dockLeftW, right: (statsOpen ? STATS_W : 0) + dockRightW }}
+          style={{ left: dockLeftW, right: rightW + dockRightW }}
         >
           <MediaControls
             isMicOn={isMicOn}
@@ -1875,6 +1933,7 @@ export function ConferenceStage({
               setStatsOpen(true);
             }}
             onLeave={handleLeave}
+            onFlipCamera={MOBILE && isCamOn && devices.videoInputs.length > 1 ? flipCamera : undefined}
             shareExtra={
               <>
                 {focusTiles
@@ -1898,6 +1957,21 @@ export function ConferenceStage({
             }
             extra={
               <>
+                {short ? (
+                  <button
+                    type="button"
+                    aria-label={unseenChat > 0 ? `Chat, ${unseenChat} mensagens novas` : "Chat"}
+                    aria-pressed={sideChat}
+                    onClick={() => setSideChat((o) => !o)}
+                    className={cn(
+                      "relative flex size-10 items-center justify-center rounded-lg text-[#dbdee1] transition-colors",
+                      sideChat && "bg-[#2e3035] text-white",
+                    )}
+                  >
+                    <MessageSquare size={20} strokeWidth={1.75} aria-hidden />
+                    {unseenChat > 0 ? <span aria-hidden className="absolute top-1.5 right-1.5 size-2 rounded-full bg-[#f23f43]" /> : null}
+                  </button>
+                ) : null}
                 {systemAudioActive ? (
                   <SystemAudioControl
                     prefs={audioPrefs}
@@ -1918,13 +1992,14 @@ export function ConferenceStage({
 
       {/* --- Divisória: arrasta para dar mais espaço à tela ou ao chat -- */}
       <div
+        hidden={short}
         role="separator"
         aria-orientation="horizontal"
         aria-label="Arraste para mudar o tamanho da chamada e do chat"
         aria-valuemin={CALL_MIN_H}
         aria-valuemax={Math.max(CALL_MIN_H, window.innerHeight - 48 - CHAT_MIN_H)}
         aria-valuenow={callH}
-        tabIndex={0}
+        tabIndex={short ? -1 : 0}
         onPointerDown={(event) => {
           event.currentTarget.setPointerCapture(event.pointerId);
           dragRef.current = { y: event.clientY, h: callH };
@@ -1942,13 +2017,13 @@ export function ConferenceStage({
         onKeyDown={(event) => {
           if (event.key === "ArrowUp") {
             event.preventDefault();
-            setCallH((h) => clampCallH(h - 32));
+            setCallH(clampCallH(callH - 32));
           } else if (event.key === "ArrowDown") {
             event.preventDefault();
-            setCallH((h) => clampCallH(h + 32));
+            setCallH(clampCallH(callH + 32));
           }
         }}
-        className="group/grip flex h-2 shrink-0 cursor-row-resize touch-none items-center justify-center bg-band-2 focus-visible:outline-none"
+        className="group/grip flex h-2 shrink-0 [&[hidden]]:hidden pointer-coarse:h-4 cursor-row-resize touch-none items-center justify-center bg-band-2 focus-visible:outline-none"
       >
         <span
           aria-hidden
@@ -1957,7 +2032,11 @@ export function ConferenceStage({
       </div>
 
       {/* --- Chat embaixo da chamada ------------------------------------ */}
-      <div className="flex min-h-0 flex-1 flex-col">
+      <div
+        hidden={short && !sideChat}
+        className={cn("flex flex-col [&[hidden]]:hidden", short ? "app-floor absolute top-12 right-0 bottom-0 z-20 bg-paper" : "min-h-0 flex-1")}
+        style={short ? { width: SIDE_CHAT_W } : undefined}
+      >
         <ChatSidebar
           isOpen
           inviteUrl={platform.inviteUrl(roomId)}
@@ -2037,7 +2116,10 @@ export function ConferenceStage({
         onReveal={(file) => window.myscreen.recording.reveal(file)}
       />
 
+      {permissionOpen ? <ControlPermissionDialog onClose={() => setPermissionOpen(false)} /> : null}
+
       <ShareDialog
+        onControlSetup={() => setPermissionOpen(true)}
         open={isShareDialogOpen}
         initial={capture}
         audioPrefs={audioPrefs}
@@ -2056,10 +2138,12 @@ export function ConferenceStage({
 /** Menor altura da chamada e do chat, em px. */
 const CALL_MIN_H = 240;
 const CHAT_MIN_H = 160;
+/** Largura do chat ao lado da chamada, com o celular deitado. */
+const SIDE_CHAT_W = 320;
 /** Largura do painel de estatísticas dentro da chamada. */
 const STATS_W = 340;
 /** Parado este tempo sobre a chamada, os controles somem. */
-const CONTROLS_IDLE_MS = 2200;
+const CONTROLS_IDLE_MS = MOBILE ? 4000 : 2200;
 const CALL_HEIGHT_KEY = "myscreen:call-height";
 
 function readCallHeight(): number {
@@ -2069,7 +2153,7 @@ function readCallHeight(): number {
   } catch {
     // Sem armazenamento: o padrão.
   }
-  return Math.max(CALL_MIN_H, Math.round((window.innerHeight - 48) * 0.66));
+  return Math.max(CALL_MIN_H, Math.round((window.innerHeight - 48) * (MOBILE ? 0.55 : 0.66)));
 }
 
 function writeCallHeight(h: number): void {
@@ -2243,7 +2327,7 @@ function ScreenSwitcher({
         <div
           role="dialog"
           aria-label={`Telas de ${name}`}
-          className="absolute bottom-full left-1/2 z-30 mb-4 w-[22rem] -translate-x-1/2 bg-sheet shadow-overlay [border-radius:var(--radius-cell)]"
+          className="dock-pop absolute bottom-full left-1/2 z-30 mb-4 w-[22rem] -translate-x-1/2 bg-sheet shadow-overlay [border-radius:var(--radius-cell)]"
         >
           <div className="border-b border-rule px-4 py-3">
             <p className="text-[0.875rem] font-semibold text-ink">Telas de {name}</p>
@@ -2308,11 +2392,16 @@ function mediaFailure(error: unknown, what: "microfone" | "câmera"): string {
   const name = error instanceof Error ? error.name : "";
   if (name === "NotReadableError") return `A ${what === "câmera" ? "câmera" : "placa de som"} está em uso por outro aplicativo.`;
   if (name === "NotAllowedError")
-    return `O Windows bloqueou o ${what === "câmera" ? "acesso à câmera" : "microfone"}. Libere em Configurações → Privacidade.`;
+    return `O ${SYSTEM_NAME} bloqueou ${what === "câmera" ? "o acesso à câmera" : "o microfone"}. Libere em Configurações → ${MOBILE ? "Apps → MyScreen → Permissões" : "Privacidade"}.`;
   if (name === "NotFoundError") return what === "câmera" ? "Nenhuma câmera encontrada." : "Nenhum microfone encontrado.";
   return `Não foi possível usar ${what === "câmera" ? "a câmera" : "o microfone"} selecionado.`;
 }
 
+
+/** A câmera traseira mostra o mundo como ele é: só a frontal é espelho. */
+function facesAway(t: TrackReferenceOrPlaceholder): boolean {
+  return t.publication?.track?.mediaStreamTrack.getSettings().facingMode === "environment";
+}
 
 type Popout = { win: Window; video: HTMLVideoElement; track: MediaStreamTrack; tileKey: string };
 
@@ -2368,6 +2457,13 @@ function mountPopout(
       .bar button:focus-visible{outline:2px solid #fff}
       .bar button.close:hover{background:#c42b1c}
       .bar svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+      @media(hover:none){
+        .bar{height:40px}
+        .bar button{width:40px;height:40px}
+        .bar svg{width:18px;height:18px}
+        /* Escondida, o toque só a traz de volta: não fecha a janela sem querer. */
+        .bar.idle button{pointer-events:none}
+      }
     `;
     doc.head.append(style);
     bar = doc.createElement("div");
@@ -2409,6 +2505,7 @@ function mountPopout(
     }, FULLSCREEN_IDLE_MS);
   };
   doc.addEventListener("pointermove", wake);
+  doc.addEventListener("pointerdown", wake);
   win.addEventListener("focus", wake);
   wake();
 
@@ -2476,6 +2573,8 @@ function StatsPicker({
 }
 
 type TileShared = {
+  /** Mostra os controles da chamada por um instante. */
+  onShowCall: () => void;
   /** Onde cada quadro pede a qualidade do próprio vídeo. */
   demand: VideoDemand;
   /** O mouse está mexendo sobre a chamada: o nome no destaque aparece. */
@@ -2942,6 +3041,7 @@ function Tile({
   avoidCorner,
   onDragTile,
   draggingKey,
+  onShowCall,
 }: {
   trackRef: TrackReferenceOrPlaceholder;
   /** "stage": o destaque, ocupando a chamada; "grid": um quadro da grade; "mini": miniatura no canto. */
@@ -2969,7 +3069,9 @@ function Tile({
   // Transmissão de outra pessoa: dá para sair dela (e voltar) só para mim.
   const canLeave = isScreen && !participant.isLocal;
   const isLeft = canLeave && leftShares.left.has(participant.identity);
-  const hasVideo = isTrackReference(trackRef) && !videoMuted && !isLeft;
+  // Idem num quadro qualquer: mostrar a própria tela nela mesma só gasta bateria.
+  const isMirror = MOBILE && isScreen && participant.isLocal;
+  const hasVideo = isTrackReference(trackRef) && !videoMuted && !isLeft && !isMirror;
 
   // Miniatura, quadro pequeno ou janela escondida: a camada leve basta.
   const windowVisible = useWindowVisible();
@@ -2999,6 +3101,7 @@ function Tile({
   // Windows, tela inteira, recurso ligado) oferece "Pedir controle".
   const rcVersion = useParticipantAttribute(ATTR_VERSION, { participant });
   const rcUnattended = useParticipantAttribute(ATTR_UNATTENDED, { participant }) === "1";
+  const android = useParticipantAttribute(ATTR_OS, { participant }) === "android";
   const secureDesktop = useParticipantAttribute(ATTR_UAC, { participant }) === "1" && isScreen;
   const rs = remote.state;
   const isTarget = rs.phase !== "idle" && rs.target === participant.identity && isScreen;
@@ -3063,6 +3166,54 @@ function Tile({
     el.addEventListener("wheel", onWheel, { passive: false });
     return () => el.removeEventListener("wheel", onWheel);
   }, [zoomable]);
+  // Pinça: com dois dedos, a imagem segue o meio deles (e o arrasto de um dedo só para).
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || !zoomable) return;
+    const fingers = new Map<number, { x: number; y: number }>();
+    const center = () => {
+      const [a, b] = [...fingers.values()];
+      return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, d: Math.hypot(a.x - b.x, a.y - b.y) };
+    };
+    const onDown = (e: PointerEvent) => {
+      if (e.pointerType === "touch") fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (fingers.size === 2) {
+        gesture.current = null;
+        movedRef.current = true;
+      }
+    };
+    const onMove = (e: PointerEvent) => {
+      const f = fingers.get(e.pointerId);
+      if (!f) return;
+      if (fingers.size !== 2) return void fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      const from = center();
+      f.x = e.clientX;
+      f.y = e.clientY;
+      const to = center();
+      const r = el.getBoundingClientRect();
+      if (from.d === 0 || r.width === 0 || r.height === 0) return;
+      setZoom((z) =>
+        panBy(
+          zoomAt(z, to.d / from.d, (from.x - r.left) / r.width, (from.y - r.top) / r.height, 1, 1),
+          (to.x - from.x) / r.width,
+          (to.y - from.y) / r.height,
+          1,
+          1,
+        ),
+      );
+    };
+    const onEnd = (e: PointerEvent) => void fingers.delete(e.pointerId);
+    el.addEventListener("pointerdown", onDown);
+    el.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onEnd);
+    window.addEventListener("pointercancel", onEnd);
+    return () => {
+      el.removeEventListener("pointerdown", onDown);
+      el.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onEnd);
+      window.removeEventListener("pointercancel", onEnd);
+    };
+  }, [zoomable]);
   const zoomBy = (factor: number) => setZoom((z) => zoomAt(z, factor, 0.5, 0.5, 1, 1));
 
   /* --- Segurar e arrastar ----------------------------------------------------
@@ -3075,6 +3226,8 @@ function Tile({
   useEffect(() => () => clearTimeout(clickTimer.current), []);
 
   const onPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
+    // O segundo dedo é da pinça, não de um arrasto novo.
+    if (!event.isPrimary) return;
     movedRef.current = false;
     if (event.button !== 0 || menu) return;
     if ((event.target as HTMLElement).closest("button, a, input, [role=menu]")) return;
@@ -3123,6 +3276,8 @@ function Tile({
         // Arrastou (ou passeou com zoom): não é clique. Com zoom, clicar não troca de vista.
         if (movedRef.current || zoomed) return;
         if (controlling || isFullscreen || menu || !onActivate) return;
+        // No toque, tocar no destaque só traz os controles; a grade fica no menu.
+        if (MOBILE && isStage) return;
         if ((event.target as HTMLElement).closest("button, a, input, [role=menu]")) return;
         // Espera um instante: o segundo clique de um duplo é tela cheia, não troca de vista.
         clearTimeout(clickTimer.current);
@@ -3141,7 +3296,7 @@ function Tile({
         if (!controlling) setMenu({ x: event.clientX, y: event.clientY });
       }}
       className={cn(
-        "group relative flex h-full w-full items-center justify-center overflow-hidden",
+        "group relative flex h-full w-full touch-none items-center justify-center overflow-hidden",
         isStage ? "bg-monitor" : "bg-[#1e1f22] [border-radius:var(--radius-cell)]",
         "outline outline-2 -outline-offset-2 transition-[outline-color,opacity] duration-200",
         controlling ? "outline-live" : speaking && !isScreen && !isStage ? "outline-ok" : "outline-transparent",
@@ -3173,10 +3328,16 @@ function Tile({
             {isMini ? "Voltar" : "Voltar à transmissão"}
           </button>
         </div>
+      ) : isMirror ? (
+        <div className="flex flex-col items-center gap-2 px-3 text-center text-white">
+          <MonitorUp size={isMini ? 18 : 28} strokeWidth={1.5} aria-hidden className="text-[#ff8a90]" />
+          {isMini ? null : <p className="text-[0.8125rem] text-white/80">Sua tela está no ar. Pode sair do app: ela continua.</p>}
+        </div>
       ) : secureDesktop ? (
         <p role="status" className="px-4 text-center text-sm text-white">O Windows está exibindo um aviso protegido.</p>
       ) : hasVideo ? (
         <div
+          data-zoom-layer=""
           className="h-full w-full origin-top-left"
           style={
             zoomed
@@ -3189,7 +3350,7 @@ function Tile({
             className={cn(
               "h-full w-full",
               isScreen || variant === "stage" || isFullscreen ? "object-contain" : "object-cover",
-              participant.isLocal && !isScreen && "-scale-x-100",
+              participant.isLocal && !isScreen && !facesAway(trackRef) && "-scale-x-100",
             )}
           />
         </div>
@@ -3267,6 +3428,19 @@ function Tile({
               onClick={remote.adminClick}
               frame={rs.adminImage}
             />
+          ) : !secureDesktop && hasVideo && MOBILE ? (
+            <TouchSurface
+              state={rs}
+              android={android}
+              fullscreen={isFullscreen}
+              send={remote.send}
+              sendClip={remote.sendClip}
+              onPeerPointer={remote.onPeerPointer}
+              onFullscreen={() => (stageFullscreen ? onStageFullscreen(key) : onToggleFullscreen(ref.current))}
+              onShowCall={onShowCall}
+              onStop={remote.stop}
+              onAdmin={rs.adminStatus === "enabled" ? remote.stopAdmin : remote.requestAdmin}
+            />
           ) : !secureDesktop && hasVideo ? (
             <ControlOverlay
               send={remote.send}
@@ -3280,7 +3454,8 @@ function Tile({
             state={rs}
             clip={remote.clipNotice}
             hidden={chromeHidden}
-            bar={isFullscreen}
+            bar={isFullscreen && !MOBILE}
+            android={android}
             textOpen={rcTextOpen}
             setTextOpen={setRcTextOpen}
             onFullscreen={() => onToggleFullscreen(ref.current)}
@@ -3361,12 +3536,46 @@ function Tile({
           className={cn(
             "absolute flex items-center justify-center rounded-md bg-black/70 text-white transition-[background-color,opacity] hover:bg-black/90",
             isMini
-              ? "right-1.5 bottom-1.5 h-5 w-7 opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+              ? "right-1.5 bottom-1.5 h-5 w-7 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:h-7 pointer-coarse:w-8 pointer-coarse:opacity-100"
               : "right-2 bottom-2 h-6 w-8",
           )}
         >
           <MoreHorizontal size={isMini ? 14 : 16} strokeWidth={2} aria-hidden />
         </button>
+      ) : null}
+
+      {/* No toque não há botão direito: as ações do destaque ficam à vista. */}
+      {MOBILE && isStage && !controlling && !requesting ? (
+        <div
+          onDoubleClick={(event) => event.stopPropagation()}
+          className={cn(
+            "absolute top-3 z-10 flex items-center gap-1.5 text-white transition-opacity duration-200",
+            zoomLeft ? "right-3" : "left-3",
+            chromeHidden && "pointer-events-none opacity-0",
+          )}
+        >
+          {canRequest ? (
+            <button
+              type="button"
+              onClick={() => (canDirect ? onDirectControl(participant) : remote.request(participant))}
+              className="flex h-10 items-center gap-1.5 rounded-lg bg-black/70 px-3 text-[0.8125rem] font-semibold active:bg-black/90"
+            >
+              <MousePointer2 size={16} strokeWidth={2} aria-hidden />
+              Controlar
+            </button>
+          ) : null}
+          <button
+            type="button"
+            aria-label={`Mais opções de ${label}`}
+            onClick={(event) => {
+              const r = event.currentTarget.getBoundingClientRect();
+              setMenu({ x: r.left, y: r.bottom + 4 });
+            }}
+            className="flex size-10 items-center justify-center rounded-lg bg-black/70 active:bg-black/90"
+          >
+            <MoreHorizontal size={18} strokeWidth={2} aria-hidden />
+          </button>
+        </div>
       ) : null}
 
       {menu ? (
@@ -3375,6 +3584,13 @@ function Tile({
           y={menu.y}
           onClose={() => setMenu(null)}
           items={[
+            MOBILE && isStage && onActivate
+              ? {
+                  label: "Ver todos em grade",
+                  icon: <LayoutGrid size={14} strokeWidth={1.75} aria-hidden />,
+                  onSelect: onActivate,
+                }
+              : null,
             !participant.isLocal
               ? {
                   label: themeOf(participant) ? `Tema de ${name} (travado)` : `Escolher tema para ${name}`,
@@ -3412,12 +3628,15 @@ function Tile({
                   onSelect: () => remote.request(participant),
                 }
               : null,
-            {
-              label: "Abrir em nova janela",
-              icon: <ExternalLink size={14} strokeWidth={1.75} aria-hidden />,
-              disabled: !hasVideo,
-              onSelect: () => onPopout(trackRef, label),
-            },
+            // No Android toda janela à parte é flutuante.
+            MOBILE
+              ? null
+              : {
+                  label: "Abrir em nova janela",
+                  icon: <ExternalLink size={14} strokeWidth={1.75} aria-hidden />,
+                  disabled: !hasVideo,
+                  onSelect: () => onPopout(trackRef, label),
+                },
             {
               label: "Janela flutuante",
               icon: <PictureInPicture2 size={14} strokeWidth={1.75} aria-hidden />,
@@ -3599,8 +3818,8 @@ function EmptyStage({ onShare }: { onShare: () => void }) {
           Ninguém está transmitindo ainda
         </p>
         <p className="mt-1.5 max-w-[40ch] text-[0.875rem] leading-[1.55] text-ink-2">
-          Compartilhe a tela inteira ou uma janela. O som do PC vai junto, sem a voz da
-          chamada — ou só o som da janela escolhida.
+          Compartilhe a tela inteira ou {MOBILE ? "um app só" : "uma janela"}. O {SYSTEM_SOUND} vai junto, sem a voz da
+          chamada.
         </p>
       </div>
       <button
@@ -3639,10 +3858,10 @@ function ControlledPill({
     <div
       role="status"
       className="mr-1 flex h-9 items-center gap-1 border border-alert-line bg-alert-wash pr-1 pl-2.5 text-[0.8125rem] text-alert [border-radius:var(--radius-cell)]"
-      title={`Parar a qualquer momento: ${PANIC_SHORTCUT_LABEL}`}
+      title={MOBILE ? undefined : `Parar a qualquer momento: ${PANIC_SHORTCUT_LABEL}`}
     >
       <span aria-hidden className={cn("size-2 shrink-0 rounded-full bg-live", !paused && "animate-pulse")} />
-      <span className="max-w-[14rem] truncate font-medium">
+      <span className="max-w-[14rem] min-w-0 truncate font-medium max-sm:max-w-[7rem]">
         {paused ? `Controle de ${name} pausado` : `${name} está controlando`}
       </span>
       {admin ? (

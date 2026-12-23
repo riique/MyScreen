@@ -34,7 +34,7 @@ ControlOverlay → rc.in (data channel) → renderer → IPC → main: RemoteGat
 - O renderer do controlado **não interpreta** o input: repassa os bytes ao processo principal,
   que confere sessão, identidade **e SID** do remetente, taxa (240/s, rajada 480), coordenadas e
   zonas protegidas (janelas do MyScreen não recebem clique nem tecla) antes de qualquer `SendInput`.
-- Só tela inteira (não janela). O navegador pode ser controlado? Não — só o app de Windows.
+- Só tela inteira (não janela). O navegador pode ser controlado? Não — só os apps de Windows e de Android.
 - Janelas de administrador (UIPI): a pessoa controlada clica em **Liberar** na sala (avisada por notificação) e
   aceita o UAC; um auxiliar elevado passa a injetar o input até o app fechar.
 - **Responder ao UAC**: quem controla clica no escudo **Solicitar acesso administrativo**.
@@ -55,6 +55,7 @@ src/preload/    a ponte window.myscreen (contextBridge, funções estreitas)
 src/audio/      utility process "audio": carrega o addon e manda PCM por MessagePort
 src/input/      utility process "input": SendInput do controle remoto (comandos já validados)
 src/renderer/   React: home, lobby, sala, seletor de captura, barra "Compartilhando"
+src/mobile/     a mesma ponte no app de Android (ver ../mobile/README.md)
 src/shared/     tipos do IPC e lógica pura (ids de sala, deep link, bitrate, grade, ícones,
                 protocolo/teclas/geometria do controle remoto em shared/remote/)
 native/         addon Rust (napi-rs) — loopback por processo, AGC, limitador, downmix, SendInput

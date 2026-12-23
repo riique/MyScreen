@@ -172,6 +172,13 @@ jobs:
             echo "::notice::Só build: release não criada."
             exit 0
           fi
+          # O APK do Android mais novo vai junto: a página de download é uma só.
+          android=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 100 --json tagName --jq '[.[].tagName | select(startswith("android-v"))][0] // ""')
+          if [ -n "$android" ]; then
+            gh release download "$android" --repo "$GITHUB_REPOSITORY" --pattern '*.apk' --output MyScreen-Android.apk
+            files+=(MyScreen-Android.apk)
+            printf '\nPara celular ou tablet (Android 10 ou mais novo), baixe o MyScreen-Android.apk.\n' >> notes.md
+          fi
           gh release create "v$V" \
             --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \

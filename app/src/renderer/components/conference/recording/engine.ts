@@ -1,3 +1,4 @@
+import { MOBILE } from "@/lib/device";
 import { Track, type Participant, type Room } from "livekit-client";
 
 /**
@@ -51,6 +52,68 @@ const MIME_CANDIDATES: { type: string; ext: "mp4" | "webm" }[] = [
 /** MP4 (H.264) quando o Chromium sabe: abre em qualquer player do Windows. */
 export function pickFormat(): { type: string; ext: "mp4" | "webm" } {
   return MIME_CANDIDATES.find((c) => MediaRecorder.isTypeSupported(c.type)) ?? { type: "", ext: "webm" };
+}
+
+type Format = { type: string; ext: "mp4" | "webm" };
+
+/**
+ * No Android, só o H.264 Baseline: onde o codificador não tem o perfil High, o
+ * WebView diz que tem e o processo da página cai ao gravar em 1080p.
+ */
+const ANDROID_CANDIDATES: Format[] = [
+  { type: "video/mp4;codecs=avc1.42E028,mp4a.40.2", ext: "mp4" },
+  { type: "video/mp4;codecs=avc1.42E028,opus", ext: "mp4" },
+  { type: "video/webm;codecs=vp8,opus", ext: "webm" },
+];
+let proven: Promise<Format> | null = null;
+
+/**
+ * A resposta de `isTypeSupported` também não basta para o resto: grava um
+ * instante em cada formato, no maior tamanho, e fica com o primeiro que anda.
+ * Uma vez por abertura do app.
+ */
+function provenFormat(): Promise<Format> {
+  proven ??= (async () => {
+    for (const candidate of ANDROID_CANDIDATES) {
+      if (MediaRecorder.isTypeSupported(candidate.type) && (await records(candidate.type))) return candidate;
+    }
+    throw new Error("este aparelho não grava vídeo por aqui");
+  })();
+  return proven;
+}
+
+const TRY_MS = 900;
+
+async function records(type: string): Promise<boolean> {
+  const canvas = document.createElement("canvas");
+  canvas.width = 1920;
+  canvas.height = 1080;
+  const ctx = canvas.getContext("2d", { alpha: false })!;
+  let n = 0;
+  const paint = setInterval(() => {
+    ctx.fillStyle = n++ % 2 ? "#000" : "#222";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+  }, 1000 / FPS);
+  const stream = canvas.captureStream(FPS);
+  try {
+    const recorder = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: VIDEO_BITRATE.screen });
+    let bytes = 0;
+    recorder.ondataavailable = (event) => (bytes += event.data.size);
+    return await new Promise<boolean>((resolve) => {
+      recorder.onerror = () => resolve(false);
+      recorder.start(200);
+      setTimeout(() => {
+        if (recorder.state === "inactive") return resolve(false);
+        recorder.onstop = () => resolve(bytes > 0);
+        recorder.stop();
+      }, TRY_MS);
+    });
+  } catch {
+    return false;
+  } finally {
+    clearInterval(paint);
+    for (const track of stream.getTracks()) track.stop();
+  }
 }
 
 const FPS = 30;
@@ -312,7 +375,12 @@ export class RecordingEngine {
   /** Chamado direto do clique: é o gesto que destrava o AudioContext. */
   async start(targets: RecordTarget[], mode: RecordAudio): Promise<void> {
     void this.audioContext.resume();
-    const format = pickFormat();
+    let format: Format;
+    try {
+      format = MOBILE ? await provenFormat() : pickFormat();
+    } catch (error) {
+      return this.onError(`Não foi possível gravar: ${error instanceof Error ? error.message : String(error)}.`);
+    }
     for (const target of targets) {
       const key = recordKey(target.identity, target.source);
       if (this.active.has(key)) continue;

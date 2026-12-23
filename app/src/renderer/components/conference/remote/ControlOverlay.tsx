@@ -351,7 +351,7 @@ export function ControlOverlay({
 }
 
 /** A bola do clique: abre, encolhe um pouco e some. */
-function ripple(layer: HTMLElement, x: number, y: number, color: string): void {
+export function ripple(layer: HTMLElement, x: number, y: number, color: string): void {
   const r = document.createElement("span");
   r.className = "rc-ripple";
   r.style.left = `${x}px`;

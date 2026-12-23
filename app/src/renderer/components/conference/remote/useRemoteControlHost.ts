@@ -4,6 +4,7 @@ import type { RemoteCapabilities, RemoteConsentRequest, RemoteSessionInfo } from
 import {
   ATTR_BY,
   ATTR_DISPLAY,
+  ATTR_OS,
   ATTR_UNATTENDED,
   ATTR_VERSION,
   CLIP_ATTR,
@@ -17,6 +18,7 @@ import {
   parseCtl,
   type Ctl,
 } from "@shared/remote/protocol";
+import { MOBILE, THIS_DEVICE } from "@/lib/device";
 
 /**
  * Lado de quem é controlado, no renderer. Anuncia que o PC pode ser controlado
@@ -49,7 +51,7 @@ const END_TEXT: Record<string, string> = {
   "share-ended": "parou de controlar (a tela saiu do ar)",
   left: "parou de controlar (saiu da sala)",
   reconnected: "parou de controlar (a conexão caiu)",
-  locked: "parou de controlar (o computador foi bloqueado)",
+  locked: `parou de controlar (o ${THIS_DEVICE} foi bloqueado)`,
   panic: "parou de controlar (atalho de emergência)",
   error: "parou de controlar (erro)",
 };
@@ -82,11 +84,16 @@ export function useRemoteControlHost({
 
   useEffect(() => {
     let alive = true;
-    void bridge.capabilities().then((caps) => {
-      if (alive) setCapabilities(caps);
-    });
+    const read = () =>
+      void bridge.capabilities().then((caps) => {
+        if (alive) setCapabilities(caps);
+      });
+    read();
+    // No Android, a pessoa pode ligar (ou desligar) a permissão no meio da chamada.
+    const off = window.myscreen.mobile?.onControlPermission(read);
     return () => {
       alive = false;
+      off?.();
     };
   }, [bridge]);
 
@@ -101,6 +108,7 @@ export function useRemoteControlHost({
           [ATTR_VERSION]: String(RC_VERSION),
           [ATTR_DISPLAY]: display,
           [ATTR_UNATTENDED]: unattendedEnabled ? "1" : "",
+          ...(MOBILE ? { [ATTR_OS]: "android" } : {}),
         }
       : { [ATTR_VERSION]: "", [ATTR_DISPLAY]: "", [ATTR_UNATTENDED]: "", [ATTR_BY]: "" };
     advertised.current = advertise;

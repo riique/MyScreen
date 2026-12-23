@@ -81,7 +81,7 @@ export function AdminAccessDialog({
 
         <div className="space-y-4 px-6 py-5">
           <p className="text-[0.8125rem] leading-[1.5] text-ink-2">
-            Informe a senha de acesso direto configurada no computador de <strong className="text-ink">{name}</strong> para
+            Informe a senha de acesso direto configurada no aparelho de <strong className="text-ink">{name}</strong> para
             assumir o controle sem pedir confirmação.
           </p>
 
@@ -97,7 +97,7 @@ export function AdminAccessDialog({
                 value={password}
                 disabled={busy}
                 autoComplete="off"
-                placeholder="Digite a senha configurada no PC remoto"
+                placeholder="Digite a senha de acesso direto"
                 onChange={(e) => {
                   setPassword(e.target.value);
                   if (error) onClearError();

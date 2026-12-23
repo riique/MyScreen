@@ -1,11 +1,13 @@
-import { AppWindow, Monitor, MonitorUp, RefreshCw, X } from "lucide-react";
+import { AppWindow, Check, Monitor, MonitorUp, RefreshCw, Smartphone, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { AudioCapabilities, CaptureSource } from "@shared/ipc";
 import { CheckCell } from "@/components/sheet";
 import { CaptureRuler } from "@/components/capture/CaptureRuler";
 import type { CaptureSettings, SystemAudioPrefs } from "@/components/capture/capturePrefs";
+import { MOBILE } from "@/lib/device";
 import { cn } from "@/lib/utils";
 import { usePlatform } from "@/platform";
+import { useControlPermission } from "./remote/ControlPermission";
 
 /** Miniaturas atualizadas enquanto o diálogo está aberto. */
 const THUMB_REFRESH_MS = 3000;
@@ -26,6 +28,7 @@ export function ShareDialog({
   live = false,
   onConfirm,
   onClose,
+  onControlSetup,
 }: {
   open: boolean;
   /** A tela já está no ar: confirmar troca a fonte sem parar a transmissão. */
@@ -35,7 +38,10 @@ export function ShareDialog({
   capabilities: AudioCapabilities | null;
   onConfirm: (settings: CaptureSettings, source: CaptureSource, audio: SystemAudioPrefs) => void;
   onClose: () => void;
+  /** Android: ensina a ligar a permissão de ser controlado. */
+  onControlSetup: () => void;
 }) {
+  const permission = useControlPermission();
   const platform = usePlatform();
   const [settings, setSettings] = useState<CaptureSettings>(initial);
   const [audio, setAudio] = useState<SystemAudioPrefs>(audioPrefs);
@@ -115,7 +121,8 @@ export function ShareDialog({
   if (!open) return null;
 
   const selected = sources?.find((s) => s.id === selectedId) ?? null;
-  const visible = (sources ?? []).filter((s) => s.kind === tab);
+  // No Android são só duas escolhas: cabem juntas, sem abas.
+  const visible = (sources ?? []).filter((s) => MOBILE || s.kind === tab);
   const screens = (sources ?? []).filter((s) => s.kind === "screen").length;
   const windows = (sources ?? []).filter((s) => s.kind === "window").length;
 
@@ -143,7 +150,9 @@ export function ShareDialog({
             <p className="mt-1 text-[0.875rem] leading-[1.5] text-ink-2">
               {live
                 ? "A transmissão continua: quem assiste vê a outra tela ou a nova qualidade na hora, sem você parar de compartilhar."
-                : "Escolha uma tela inteira ou uma janela. Janela por trás de outras continua sendo transmitida."}
+                : MOBILE
+                  ? "O Android vai pedir a sua confirmação. Na tela inteira, quem assiste vê tudo, inclusive notificações."
+                  : "Escolha uma tela inteira ou uma janela. Janela por trás de outras continua sendo transmitida."}
             </p>
           </div>
           <button
@@ -159,7 +168,7 @@ export function ShareDialog({
         <div className="min-h-0 flex-1 overflow-y-auto">
           {/* Fontes */}
           <div className="border-t border-rule">
-            <div className="flex items-center gap-1 px-4 pt-3" role="tablist" aria-label="Tipo de fonte">
+            <div className="flex items-center gap-1 px-4 pt-3" hidden={MOBILE} role="tablist" aria-label="Tipo de fonte">
               <TabButton active={tab === "screen"} onClick={() => setTab("screen")} count={screens}>
                 <Monitor size={15} strokeWidth={1.75} aria-hidden />
                 Telas
@@ -206,6 +215,8 @@ export function ShareDialog({
                     <span className="flex aspect-video w-full items-center justify-center overflow-hidden bg-monitor [border-radius:6px]">
                       {s.thumbnail ? (
                         <img src={s.thumbnail} alt="" className="h-full w-full object-contain" draggable={false} />
+                      ) : MOBILE ? (
+                        <SourceIcon kind={s.kind} />
                       ) : null}
                     </span>
                     <span className="flex min-w-0 items-center gap-1.5">
@@ -220,7 +231,7 @@ export function ShareDialog({
                         {s.name}
                       </span>
                       {s.detail ? (
-                        <span className="ml-auto shrink-0 font-mono text-[0.6875rem] text-ink-3">{s.detail}</span>
+                        <span className="ml-auto shrink-0 font-mono text-[0.6875rem] text-ink-3 max-sm:hidden">{s.detail}</span>
                       ) : null}
                     </span>
                   </button>
@@ -249,18 +260,39 @@ export function ShareDialog({
                 que pega tudo — inclusive a voz da chamada. Use fone de ouvido para não fazer eco.
               </p>
             ) : null}
-            <CheckCell
-              name="share-hide-self"
-              checked={settings.hideSelf}
-              onChange={(v) => setSettings((prev) => ({ ...prev, hideSelf: v }))}
-              label="Esconder as janelas do MyScreen da captura"
-              note="Evita o efeito espelho com a tela inteira. Você continua vendo o app normalmente."
-            />
+            {MOBILE ? (
+              <div className="flex items-center gap-3 px-5 py-3">
+                <p className="min-w-0 flex-1 text-[0.8125rem] leading-[1.45] text-ink-2">
+                  {permission.connected
+                    ? "Na tela inteira, quem está na sala pode pedir para controlar este aparelho."
+                    : "Quer que alguém possa mexer neste aparelho? Falta ligar a permissão do Android."}
+                </p>
+                {permission.connected ? (
+                  <Check size={17} strokeWidth={2} aria-hidden className="shrink-0 text-ok" />
+                ) : (
+                  <button
+                    type="button"
+                    onClick={onControlSetup}
+                    className="shrink-0 bg-rule-2 px-3.5 py-2 text-[0.8125rem] font-semibold text-ink [border-radius:var(--radius-cell)]"
+                  >
+                    Ligar
+                  </button>
+                )}
+              </div>
+            ) : (
+              <CheckCell
+                name="share-hide-self"
+                checked={settings.hideSelf}
+                onChange={(v) => setSettings((prev) => ({ ...prev, hideSelf: v }))}
+                label="Esconder as janelas do MyScreen da captura"
+                note="Evita o efeito espelho com a tela inteira. Você continua vendo o app normalmente."
+              />
+            )}
           </div>
         </div>
 
         <div className="flex items-center justify-between gap-3 bg-sheet px-6 py-4">
-          <p className="min-w-0 truncate text-[0.8125rem] text-ink-3">
+          <p className="min-w-0 truncate text-[0.8125rem] text-ink-3 max-sm:hidden">
             {selected ? (
               <>
                 Fonte: <span className="font-medium text-ink-2">{selected.name}</span>
@@ -269,7 +301,7 @@ export function ShareDialog({
               "Nenhuma fonte escolhida"
             )}
           </p>
-          <div className="flex shrink-0 gap-2">
+          <div className="flex shrink-0 gap-2 max-sm:flex-1 max-sm:[&>button]:flex-1">
             <button
               type="button"
               onClick={onClose}
@@ -295,6 +327,11 @@ export function ShareDialog({
       </div>
     </div>
   );
+}
+
+function SourceIcon({ kind }: { kind: CaptureSource["kind"] }) {
+  const Icon = kind === "screen" ? Smartphone : AppWindow;
+  return <Icon size={30} strokeWidth={1.5} aria-hidden className="text-white/80" />;
 }
 
 function TabButton({

@@ -15,7 +15,6 @@ import {
   asString,
   assertAppSender,
   isAppUrl,
-  normalizeServerUrl,
 } from "./security";
 import {
   chatAppend,
@@ -37,13 +36,8 @@ import {
   uploadSound,
 } from "./server";
 import { getSettings, setUnattendedCredential, updateSettings } from "./settings";
-import { parseMediaPrefs } from "../shared/media";
-import { SHORTCUT_ACTIONS, duplicateShortcut, normalizeShortcut, parseShortcuts } from "../shared/shortcuts";
-import {
-  UNATTENDED_PASSWORD_MAX,
-  UNATTENDED_PASSWORD_MIN,
-  createUnattendedCredential,
-} from "../shared/remote/unattendedAuth";
+import { createUnattendedCredential } from "../shared/remote/unattendedAuth";
+import { checkSettingsPatch, unattendedPasswordProblem } from "../shared/settings";
 import { applyAutoDownload, checkForUpdates, configureFeed, downloadUpdate, installUpdate, updateStatus } from "./updater";
 import { applyTheme, getMainWindow, parseBarColors, openChatLink, openExternalSafely, setSharing } from "./windows";
 import { normalizeRoomId } from "../shared/room";
@@ -130,48 +124,9 @@ export function registerIpc(): void {
   // --- configurações
   handle("settings:get", () => getSettings());
   handle("settings:set", (_e, raw) => {
-    const patch = asObject(raw, "settings");
-    const next: Record<string, unknown> = {};
-    if (patch.serverUrl !== undefined) {
-      const url = normalizeServerUrl(asString(patch.serverUrl, "serverUrl", 512));
-      if (!url) {
-        return {
-          ok: false,
-          error: "Endereço inválido. Use https://seu-dominio (http só para localhost).",
-          field: "serverUrl",
-          status: 400,
-          retryAfter: null,
-        };
-      }
-      next.serverUrl = url;
-    }
-    if (patch.shortcutsEnabled !== undefined) next.shortcutsEnabled = asBoolean(patch.shortcutsEnabled, "shortcutsEnabled");
-    if (patch.nickname !== undefined) next.nickname = asString(patch.nickname, "nickname", 64);
-    if (patch.autoDownloadUpdates !== undefined) {
-      next.autoDownloadUpdates = asBoolean(patch.autoDownloadUpdates, "autoDownloadUpdates");
-    }
-    if (patch.remoteControlDisabled !== undefined) {
-      next.remoteControlDisabled = asBoolean(patch.remoteControlDisabled, "remoteControlDisabled");
-    }
-    if (patch.soundboardEnabled !== undefined) {
-      next.soundboardEnabled = asBoolean(patch.soundboardEnabled, "soundboardEnabled");
-    }
-    if (patch.shortcuts !== undefined) {
-      const wanted = asObject(patch.shortcuts, "shortcuts");
-      const refuse = (error: string) => ({ ok: false, error, field: "shortcuts", status: 400, retryAfter: null });
-      if (SHORTCUT_ACTIONS.some((a) => a in wanted && normalizeShortcut(wanted[a]) === null)) {
-        return refuse("Use Ctrl ou Alt com uma letra, um número ou uma tecla F1 a F24.");
-      }
-      const current = getSettings().shortcuts;
-      const shortcuts = parseShortcuts(wanted, current);
-      const twice = duplicateShortcut(shortcuts);
-      if (twice) return refuse(`${twice} já está em outro atalho.`);
-      const busy = busyShortcut(shortcuts, current);
-      if (busy) return refuse(`${busy} já é usado por outro programa.`);
-      next.shortcuts = shortcuts;
-    }
-    // Patch parcial: mescla com o que já está salvo.
-    if (patch.media !== undefined) next.media = parseMediaPrefs(patch.media, getSettings().media);
+    const checked = checkSettingsPatch(asObject(raw, "settings"), getSettings(), busyShortcut);
+    if (!checked.ok) return checked;
+    const { next } = checked;
     const saved = updateSettings(next);
     // Desligou o recurso com alguém controlando: vale na hora.
     if (saved.remoteControlDisabled) stopRemoteControl();
@@ -185,24 +140,8 @@ export function registerIpc(): void {
       return { ok: true, data: setUnattendedCredential(null) };
     }
     if (typeof raw !== "string") throw new TypeError("password: esperado string ou null");
-    if (raw.length < UNATTENDED_PASSWORD_MIN || raw.trim().length === 0) {
-      return {
-        ok: false,
-        error: `Use pelo menos ${UNATTENDED_PASSWORD_MIN} caracteres para a senha de acesso direto.`,
-        field: "unattendedPassword",
-        status: 400,
-        retryAfter: null,
-      };
-    }
-    if (raw.length > UNATTENDED_PASSWORD_MAX) {
-      return {
-        ok: false,
-        error: `A senha pode ter no máximo ${UNATTENDED_PASSWORD_MAX} caracteres.`,
-        field: "unattendedPassword",
-        status: 400,
-        retryAfter: null,
-      };
-    }
+    const problem = unattendedPasswordProblem(raw);
+    if (problem) return { ok: false, error: problem, field: "unattendedPassword", status: 400, retryAfter: null };
     const cred = await createUnattendedCredential(raw);
     return { ok: true, data: setUnattendedCredential(cred) };
   });

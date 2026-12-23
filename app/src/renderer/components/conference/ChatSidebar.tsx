@@ -13,6 +13,7 @@ import {
   Plus,
   Send,
   Settings,
+  Share2,
   Smile,
   Trash2,
   X,
@@ -26,6 +27,7 @@ import {
   type ChatInline,
 } from "@shared/chatText";
 import type { ChatArchiveSummary } from "@shared/ipc";
+import { MOBILE } from "@/lib/device";
 import { cn } from "@/lib/utils";
 import type { ChatAttachment, ChatEntry, ChatSend } from "./useRoomChat";
 
@@ -338,7 +340,7 @@ export const ChatSidebar = memo(function ChatSidebar({
           <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 py-6 text-center">
             <p className="text-[0.875rem] font-medium text-ink-2">Nenhuma mensagem ainda</p>
             <p className="text-[0.8125rem] text-ink-3">
-              Envie a primeira mensagem para a sala! Dá para colar imagens e arrastar arquivos.
+              Envie a primeira mensagem para a sala! {MOBILE ? "O + anexa fotos e arquivos." : "Dá para colar imagens e arrastar arquivos."}
             </p>
           </div>
         ) : (
@@ -410,6 +412,13 @@ export const ChatSidebar = memo(function ChatSidebar({
                     },
                   }
                 : undefined,
+              inviteUrl && window.myscreen.mobile
+                ? {
+                    label: "Convidar por outro app",
+                    icon: <Share2 size={17} strokeWidth={1.75} aria-hidden />,
+                    onSelect: () => window.myscreen.mobile?.share(inviteUrl),
+                  }
+                : undefined,
               {
                 label: "Conversas salvas",
                 icon: <History size={17} strokeWidth={1.75} aria-hidden />,
@@ -460,7 +469,8 @@ export const ChatSidebar = memo(function ChatSidebar({
             name="message"
             rows={1}
             autoComplete="off"
-            placeholder="Conversar na sala  ·  Shift+Enter quebra a linha"
+            placeholder={MOBILE ? "Conversar na sala" : "Conversar na sala  ·  Shift+Enter quebra a linha"}
+            enterKeyHint="send"
             value={draft}
             onChange={(event) => handleDraftChange(event.target.value)}
             onKeyDown={(event) => {
@@ -580,7 +590,7 @@ function MessageList({
                   grouped ? "top-0" : "top-1.5",
                   asking || deleting
                     ? "border-alert-line bg-alert-wash text-alert opacity-100"
-                    : "border-rule bg-sheet text-ink-3 opacity-0 hover:text-alert focus-visible:opacity-100 group-hover/msg:opacity-100",
+                    : "border-rule bg-sheet text-ink-3 opacity-0 hover:text-alert focus-visible:opacity-100 group-hover/msg:opacity-100 [@media(hover:none)]:opacity-100",
                 )}
               >
                 {deleting ? (
@@ -1320,7 +1330,7 @@ function EmojiPicker({ onPick, onClose }: { onPick: (emoji: string) => void; onC
       ref={ref}
       role="menu"
       aria-label="Emojis"
-      className="absolute right-4 bottom-[calc(100%-0.5rem)] z-20 grid grid-cols-8 gap-0.5 bg-band-2 p-1.5 shadow-overlay [border-radius:var(--radius-cell)]"
+      className="absolute right-4 bottom-[calc(100%-0.5rem)] z-20 grid max-w-[calc(100%-2rem)] grid-cols-8 gap-0.5 bg-band-2 p-1.5 shadow-overlay [border-radius:var(--radius-cell)]"
     >
       {EMOJIS.map((emoji) => (
         <button

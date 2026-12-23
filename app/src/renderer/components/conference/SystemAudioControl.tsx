@@ -2,7 +2,10 @@ import { Volume2, VolumeX } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { SystemAudioPrefs } from "@/components/capture/capturePrefs";
 import { CheckCell } from "@/components/sheet";
+import { SYSTEM_SOUND } from "@/lib/device";
 import { cn } from "@/lib/utils";
+
+const SOUND = SYSTEM_SOUND[0].toUpperCase() + SYSTEM_SOUND.slice(1);
 
 /**
  * O som do PC enquanto a tela está no ar: medidor, pausar, normalizar e o
@@ -51,7 +54,7 @@ export function SystemAudioControl({
   }, [open]);
 
   const meter = `${Math.round(Math.sqrt(Math.min(1, Math.max(0, level))) * 100)}%`;
-  const label = paused ? "Som do PC pausado" : "Som do PC";
+  const label = paused ? `${SOUND} pausado` : SOUND;
 
   return (
     <div ref={ref} className="relative">
@@ -75,11 +78,11 @@ export function SystemAudioControl({
       {open ? (
         <div
           role="dialog"
-          aria-label="Som do PC"
-          className="absolute bottom-full left-1/2 z-30 mb-4 w-[20rem] -translate-x-1/2 bg-sheet shadow-overlay [border-radius:var(--radius-cell)]"
+          aria-label={SOUND}
+          className="dock-pop absolute bottom-full left-1/2 z-30 mb-4 w-[20rem] -translate-x-1/2 bg-sheet shadow-overlay [border-radius:var(--radius-cell)]"
         >
           <div className="flex items-center justify-between gap-3 border-b border-rule px-4 py-3">
-            <span className="text-[0.875rem] font-semibold text-ink">Som do PC</span>
+            <span className="text-[0.875rem] font-semibold text-ink">{SOUND}</span>
             <button
               type="button"
               onClick={() => onPausedChange(!paused)}
@@ -96,7 +99,7 @@ export function SystemAudioControl({
                 {prefs.normalize ? `normalização ${agcDb >= 0 ? "+" : ""}${agcDb.toFixed(0)} dB` : "sem normalização"}
               </span>
             </div>
-            <div className="mt-2 h-2 w-full border border-rule bg-band" role="meter" aria-label="Nível do som do PC" aria-valuemin={0} aria-valuemax={100} aria-valuenow={paused ? 0 : Math.round(Math.sqrt(level) * 100)}>
+            <div className="mt-2 h-2 w-full border border-rule bg-band" role="meter" aria-label={`Nível do ${SYSTEM_SOUND}`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={paused ? 0 : Math.round(Math.sqrt(level) * 100)}>
               <div className="h-full bg-signal transition-[width] duration-100" style={{ width: paused ? 0 : meter }} />
             </div>
           </div>

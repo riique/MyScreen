@@ -1,0 +1,113 @@
+# Release do app de Android a cada push no main que suba a versão dele
+# (`myscreen.version` em mobile/android/gradle.properties).
+#
+# - A tag é android-vX.Y.Z e a release NUNCA é a "latest": é por ela que o
+#   servidor acha a versão de Windows (app/server/sync-feed.py).
+# - O APK entra também na release "latest", a do Windows, como
+#   MyScreen-Android.apk: quem abre a página de download acha os dois, e o link
+#   releases/latest/download/MyScreen-Android.apk nunca muda. Quando sai uma
+#   versão nova de Windows, é o release-app.yml que leva o APK junto.
+# - O próprio app procura aqui as versões novas e confere o sha256 que o GitHub
+#   calcula do APK (app/src/mobile/updates.ts).
+# - Segredos: MYSCREEN_KEYSTORE_BASE64 e MYSCREEN_KEYSTORE_PASSWORD, da chave de
+#   sempre. Com outra chave o Android recusa a atualização de quem já instalou.
+name: Release do Android
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "mobile/android/gradle.properties"
+      - ".github/workflows/release-android.yml"
+  workflow_dispatch:
+    inputs:
+      so_build:
+        description: "Só testar e compilar, sem publicar release"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-android
+  cancel-in-progress: false
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SO_BUILD: ${{ inputs.so_build }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Versão
+        id: v
+        run: |
+          v=$(sed -n 's/^myscreen.version=//p' mobile/android/gradle.properties)
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          if [ "$SO_BUILD" != "true" ] && gh release view "android-v$v" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::notice::android-v$v já tem release; nada a publicar."
+          else
+            echo "seguir=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/setup-node@v5
+        if: steps.v.outputs.seguir
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - uses: actions/setup-java@v5
+        if: steps.v.outputs.seguir
+        with:
+          distribution: microsoft
+          java-version: 21
+          cache: gradle
+
+      - name: Interface
+        if: steps.v.outputs.seguir
+        working-directory: app
+        run: |
+          npm ci --ignore-scripts
+          npm run typecheck
+          npm test
+          npm run build:mobile
+
+      - name: Chave de assinatura
+        if: steps.v.outputs.seguir
+        env:
+          KEYSTORE: ${{ secrets.MYSCREEN_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$KEYSTORE" ]; then
+            [ "$SO_BUILD" = "true" ] && exit 0
+            echo "::error::Falta o segredo MYSCREEN_KEYSTORE_BASE64 (ver mobile/README.md)."
+            exit 1
+          fi
+          echo "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/myscreen.jks"
+          echo "MYSCREEN_KEYSTORE_FILE=$RUNNER_TEMP/myscreen.jks" >> "$GITHUB_ENV"
+
+      - name: APK
+        if: steps.v.outputs.seguir
+        working-directory: mobile/android
+        env:
+          MYSCREEN_KEYSTORE_PASSWORD: ${{ secrets.MYSCREEN_KEYSTORE_PASSWORD }}
+          MYSCREEN_KEY_PASSWORD: ${{ secrets.MYSCREEN_KEYSTORE_PASSWORD }}
+          MYSCREEN_KEY_ALIAS: myscreen
+        run: sh ./gradlew :app:testDebugUnitTest :app:assembleRelease
+
+      - name: Release no GitHub
+        if: steps.v.outputs.seguir && inputs.so_build != true
+        env:
+          V: ${{ steps.v.outputs.version }}
+        run: |
+          cp mobile/android/app/build/outputs/apk/release/app-release.apk "MyScreen-$V.apk"
+          git log -1 --format=%B | grep -v '^Co-Authored-By:' > notes.md
+          printf '\nPara Android 10 ou mais novo. Quem já usa recebe a versão pelo próprio app.\n' >> notes.md
+          gh release create "android-v$V" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest=false \
+            --title "MyScreen $V para Android" --notes-file notes.md "MyScreen-$V.apk"
+          cp "MyScreen-$V.apk" MyScreen-Android.apk
+          latest=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
+          gh release upload "$latest" MyScreen-Android.apk --clobber --repo "$GITHUB_REPOSITORY"

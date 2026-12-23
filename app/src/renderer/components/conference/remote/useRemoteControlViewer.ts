@@ -114,7 +114,7 @@ function denyText(name: string, reason: DenyReason): string {
     case "bad-password":
       return "Senha de acesso incorreta.";
     case "auth-unavailable":
-      return `${name} não tem acesso direto configurado neste computador.`;
+      return `${name} não tem acesso direto configurado.`;
   }
 }
 
@@ -129,7 +129,7 @@ function revokeText(name: string, reason: RevokeReason): string {
     case "reconnected":
       return "O controle terminou porque a conexão foi refeita. Peça de novo.";
     case "locked":
-      return `O controle terminou: o computador de ${name} foi bloqueado.`;
+      return `O controle terminou: o aparelho de ${name} foi bloqueado.`;
     case "panic":
       return `${name} usou o atalho de emergência e encerrou o controle.`;
     case "error":
@@ -241,8 +241,8 @@ export function useRemoteControlViewer(room: Room): RemoteViewer {
       const skipped = clip.kind === "files" && clip.skippedFolders > 0 ? " (pastas ficaram de fora)" : "";
       showClip(
         ok
-          ? { tone: "ok", text: `Pronto: Ctrl+V cola ${what} no PC de ${s.targetName}${skipped}.` }
-          : { tone: "error", text: `Não foi possível levar ${what} para o PC de ${s.targetName}.` },
+          ? { tone: "ok", text: `Pronto: Ctrl+V cola ${what} do lado de ${s.targetName}${skipped}.` }
+          : { tone: "error", text: `Não foi possível levar ${what} para o aparelho de ${s.targetName}.` },
       );
     },
     [room, showClip],

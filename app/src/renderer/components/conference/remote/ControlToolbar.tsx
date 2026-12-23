@@ -1,6 +1,7 @@
 import { Keyboard, Maximize2, MousePointer2, Send, Shield, X } from "lucide-react";
 import { useState } from "react";
 import { MAX_TEXT_BYTES, type InputEvent } from "@shared/remote/protocol";
+import { AndroidKeys } from "./TouchSurface";
 import type { ClipNotice, ViewerState } from "./useRemoteControlViewer";
 
 const CONTROL_HINT =
@@ -23,6 +24,7 @@ export function ControlToolbar({
   onStop,
   onAdmin,
   send,
+  android,
 }: {
   state: Extract<ViewerState, { phase: "active" }>;
   clip: ClipNotice | null;
@@ -34,6 +36,8 @@ export function ControlToolbar({
   onStop: () => void;
   onAdmin: () => void;
   send: (ev: InputEvent) => void;
+  /** Do outro lado há um celular: Voltar, Início e Recentes ficam à mão. */
+  android: boolean;
 }) {
   const pausedText =
     state.adminView && state.adminView.desktop !== "normal"
@@ -79,6 +83,7 @@ export function ControlToolbar({
         <ToolbarButton label="Tela cheia" onClick={onFullscreen}>
           <Maximize2 size={14} strokeWidth={1.75} aria-hidden />
         </ToolbarButton>
+        {android ? <AndroidKeys send={send} small /> : null}
         <AdminButton state={state} onAdmin={onAdmin} />
         <button
           type="button"
@@ -117,8 +122,12 @@ export function ControllingPill({
   onFullscreen,
   onStop,
   onAdmin,
+  send,
+  android,
 }: {
   state: Extract<ViewerState, { phase: "active" }>;
+  send: (ev: InputEvent) => void;
+  android: boolean;
   textOpen: boolean;
   onToggleText: () => void;
   onFullscreen: () => void;
@@ -153,6 +162,7 @@ export function ControllingPill({
       <button type="button" aria-label="Tela cheia" title="Tela cheia" onClick={onFullscreen} className={btn}>
         <Maximize2 size={15} strokeWidth={1.75} aria-hidden />
       </button>
+      {android ? <AndroidKeys send={send} small /> : null}
       <AdminButton state={state} onAdmin={onAdmin} />
       <button
         type="button"
@@ -260,7 +270,7 @@ function SendText({ send, onClose }: { send: (ev: InputEvent) => void; onClose: 
       className="pointer-events-auto flex w-[min(28rem,100%)] flex-col gap-2 rounded-md bg-black/80 p-2.5 text-white backdrop-blur-sm"
     >
       <label htmlFor="rc-send-text" className="text-[0.75rem] text-white/80">
-        Texto para digitar no PC remoto (onde estiver o cursor de lá)
+        Texto para digitar do outro lado (onde estiver o cursor de lá)
       </label>
       <textarea
         id="rc-send-text"

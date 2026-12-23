@@ -45,6 +45,25 @@ describe("qualidade pedida ao servidor", () => {
     demand.refresh("bia");
     expect(calls).toEqual(["ana=high", "ana=high", "bia=low"]);
   });
+  it("app escondido: o vídeo para, menos o da janela flutuante, e volta na hora", () => {
+    const { calls, demand } = setup();
+    demand.set("ana", "stage", "high");
+    demand.set("bia", "mini", "low");
+    demand.set("caio", "popout", "high");
+    calls.length = 0;
+    demand.setBackground(true);
+    demand.set("ana", "stage", "low");
+    expect(calls).toEqual([]);
+    vi.advanceTimersByTime(DOWNGRADE_DELAY_MS);
+    expect(calls.sort()).toEqual(["ana=off", "bia=off"]);
+    calls.length = 0;
+    demand.refresh("dora");
+    expect(calls).toEqual(["dora=off"]);
+    calls.length = 0;
+    demand.set("ana", "stage", "high");
+    demand.setBackground(false);
+    expect(calls.sort()).toEqual(["ana=high", "bia=low", "dora=low"]);
+  });
   it("quadro no limite não fica piscando", () => {
     expect(wantForWidth(1000, "low")).toBe("high");
     expect(wantForWidth(700, "high")).toBe("high");

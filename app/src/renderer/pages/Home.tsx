@@ -7,6 +7,7 @@ import { AppSettingsDialog } from "@/components/AppSettingsDialog";
 import { DownloadFacts, ProgressBar } from "@/components/UpdateProgress";
 import { Button } from "@/components/sheet";
 import { forgetRoom, readRecent, rememberRoom, type RecentRoom } from "@/lib/storage";
+import { INSTALL_LABEL } from "@/lib/device";
 import { cn } from "@/lib/utils";
 import { usePlatform } from "@/platform";
 
@@ -124,7 +125,7 @@ export function Home({
         </span>
         <Button tone="quiet" size="sm" onClick={() => setSettingsOpen(true)}>
           <Settings size={17} strokeWidth={1.75} aria-hidden />
-          Configurações
+          <span className="max-sm:sr-only">Configurações</span>
         </Button>
       </AppBar>
 
@@ -135,7 +136,7 @@ export function Home({
           <UpdateStrip status={update} />
 
           <main className="min-h-0 flex-1 overflow-y-auto">
-            <div className="mx-auto flex w-full max-w-[52.5rem] flex-col gap-10 px-5 pt-10 pb-14">
+            <div className="mx-auto flex w-full max-w-[52.5rem] flex-col gap-10 px-5 pt-10 pb-14 max-sm:gap-6 max-sm:px-3 max-sm:pt-4">
 
           {/* A sala de sempre: mesmo código, nada para criar. */}
           <section
@@ -299,7 +300,7 @@ export function Home({
                         forgetRoom(r.id);
                         setRecent(readRecent());
                       }}
-                      className="absolute top-1/2 right-2.5 flex size-8 -translate-y-1/2 items-center justify-center text-ink-3 opacity-0 transition-opacity group-hover:opacity-100 hover:bg-rule-2 hover:text-ink focus-visible:opacity-100 [border-radius:6px]"
+                      className="absolute top-1/2 right-2.5 flex size-8 -translate-y-1/2 items-center justify-center text-ink-3 opacity-0 transition-opacity group-hover:opacity-100 [@media(hover:none)]:opacity-100 hover:bg-rule-2 hover:text-ink focus-visible:opacity-100 [border-radius:6px]"
                     >
                       <X size={15} strokeWidth={1.75} aria-hidden />
                     </button>
@@ -382,7 +383,7 @@ function MandatoryUpdateGate({
           </div>
         ) : status.state === "ready" ? (
           <Button tone="primary" size="lg" className="w-full" onClick={() => window.myscreen.updates.install()}>
-            Reiniciar e atualizar
+            {INSTALL_LABEL}
           </Button>
         ) : status.state === "available" ? (
           <Button tone="primary" size="lg" className="w-full" onClick={() => window.myscreen.updates.download()}>
@@ -451,7 +452,7 @@ function UpdateStrip({ status }: { status: UpdateStatus }) {
               quiser, nunca no meio de uma chamada.
             </span>
             <Button tone="primary" size="sm" onClick={() => window.myscreen.updates.install()}>
-              Reiniciar e atualizar
+              {INSTALL_LABEL}
             </Button>
           </>
         )}

@@ -8,15 +8,20 @@
  * inteiro novo, e quem passeia entre destaque e grade voltaria logo.
  */
 export type Want = "high" | "low";
+/** "off": o servidor para de mandar o vídeo, sem cancelar a assinatura. */
+export type Asked = Want | "off";
+
+const RANK: Record<Asked, number> = { off: 0, low: 1, high: 2 };
 
 export const DOWNGRADE_DELAY_MS = 2000;
 
 export class VideoDemand {
   private readonly wants = new Map<string, Map<string, Want>>();
-  private readonly applied = new Map<string, Want>();
+  private readonly applied = new Map<string, Asked>();
+  private background = false;
   private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();
 
-  constructor(private readonly apply: (key: string, want: Want) => void) {}
+  constructor(private readonly apply: (key: string, want: Asked) => void) {}
 
   /** `consumer` pede uma qualidade do vídeo `key`; null: não usa mais. */
   set(key: string, consumer: string, want: Want | null): void {
@@ -31,8 +36,19 @@ export class VideoDemand {
     this.settle(key);
   }
 
-  current(key: string): Want {
-    return [...(this.wants.get(key)?.values() ?? [])].includes("high") ? "high" : "low";
+  /**
+   * O app inteiro saiu da vista (celular): só segue chegando o que alguém ainda
+   * usa na alta, que é janela flutuante e gravação.
+   */
+  setBackground(on: boolean): void {
+    if (this.background === on) return;
+    this.background = on;
+    for (const key of new Set([...this.wants.keys(), ...this.applied.keys()])) this.settle(key);
+  }
+
+  current(key: string): Asked {
+    if ([...(this.wants.get(key)?.values() ?? [])].includes("high")) return "high";
+    return this.background ? "off" : "low";
   }
 
   /** Publicação nova (ou assinada de novo) nasce sem pedido nenhum: reaplica. */
@@ -57,7 +73,8 @@ export class VideoDemand {
       this.applied.set(key, want);
       this.apply(key, want);
     };
-    if (want === "high" || !this.applied.has(key)) commit();
+    const before = this.applied.get(key);
+    if (before === undefined || RANK[want] > RANK[before]) commit();
     else this.timers.set(key, setTimeout(commit, DOWNGRADE_DELAY_MS));
   }
 }

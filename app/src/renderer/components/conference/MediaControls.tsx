@@ -8,6 +8,7 @@ import {
   MonitorUp,
   MoreHorizontal,
   PhoneOff,
+  SwitchCamera,
   Settings,
   Video,
   VideoOff,
@@ -39,6 +40,8 @@ export interface MediaControlsProps {
   onRecord: () => void;
   onToggleFullscreen: () => void;
   onOpenSettings: () => void;
+  /** Troca entre a câmera frontal e a traseira (celular com a câmera ligada). */
+  onFlipCamera?: () => void;
   /** Abre o painel de estatísticas do que está em destaque. */
   onStats?: () => void;
   onLeave: () => void;
@@ -62,12 +65,13 @@ export function MediaControls({
   onToggleFullscreen,
   onOpenSettings,
   onStats,
+  onFlipCamera,
   onLeave,
   extra,
   shareExtra,
 }: MediaControlsProps) {
   return (
-    <div className="flex flex-wrap items-center justify-center gap-2.5">
+    <div className="flex flex-wrap items-center justify-center gap-2.5 max-sm:gap-1.5">
       <Group>
         <DockButton
           tone={isMicOn ? "idle" : "off"}
@@ -96,7 +100,7 @@ export function MediaControls({
           wide
         >
           <MonitorUp {...ICON} />
-          {isScreenSharing ? <span>No ar</span> : null}
+          {isScreenSharing ? <span className="max-sm:sr-only">No ar</span> : null}
         </DockButton>
         {shareExtra}
         {extra}
@@ -122,6 +126,7 @@ export function MediaControls({
           onToggleFullscreen={onToggleFullscreen}
           onOpenSettings={onOpenSettings}
           onStats={onStats}
+          onFlipCamera={onFlipCamera}
         />
       </Group>
 
@@ -130,7 +135,7 @@ export function MediaControls({
         onClick={onLeave}
         aria-label="Sair da reunião"
         title="Sair da reunião"
-        className="flex h-12 w-14 items-center justify-center rounded-[10px] bg-[#da373c] text-white transition-colors duration-150 hover:bg-[#a12828]"
+        className="flex h-12 w-14 max-sm:w-12 items-center justify-center rounded-[10px] bg-[#da373c] text-white transition-colors duration-150 hover:bg-[#a12828]"
       >
         <PhoneOff size={22} strokeWidth={1.75} aria-hidden />
       </button>
@@ -169,7 +174,7 @@ function DockButton({
       title={label}
       className={cn(
         "flex h-10 items-center justify-center gap-1.5 rounded-lg text-[0.8125rem] font-semibold transition-colors duration-150",
-        wide ? "px-2.5" : "w-10",
+        wide ? "px-2.5" : "w-10 max-sm:w-9",
         tone === "idle" && "text-[#dbdee1] hover:bg-[#2e3035] hover:text-white",
         tone === "off" && "bg-[#3a1d22] text-[#f23f43] hover:bg-[#4a2229]",
         tone === "live" && "bg-[#3a1d22] text-[#ff8a90] hover:bg-[#4a2229]",
@@ -188,7 +193,9 @@ function MoreMenu({
   onToggleFullscreen,
   onOpenSettings,
   onStats,
+  onFlipCamera,
 }: {
+  onFlipCamera?: () => void;
   canFullscreen: boolean;
   isFullscreen: boolean;
   onToggleFullscreen: () => void;
@@ -217,6 +224,9 @@ function MoreMenu({
 
   type MoreItem = { label: string; icon: ReactNode; run: () => void };
   const items = ([
+    onFlipCamera
+      ? { label: "Virar a câmera", icon: <SwitchCamera size={16} strokeWidth={1.75} aria-hidden />, run: onFlipCamera }
+      : null,
     onStats ? { label: "Estatísticas do destaque", icon: <Activity size={16} strokeWidth={1.75} aria-hidden />, run: onStats } : null,
     canFullscreen
       ? {
@@ -237,7 +247,7 @@ function MoreMenu({
         <div
           role="menu"
           aria-label="Mais opções"
-          className="absolute right-0 bottom-[calc(100%+0.75rem)] z-30 flex w-60 flex-col rounded-lg bg-[#111214] p-1.5 shadow-[0_12px_32px_rgb(0_0_0/0.6)]"
+          className="dock-pop absolute right-0 bottom-[calc(100%+0.75rem)] z-30 flex w-60 flex-col rounded-lg bg-[#111214] p-1.5 shadow-[0_12px_32px_rgb(0_0_0/0.6)]"
         >
           {items.map((item) => (
             <button

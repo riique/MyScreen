@@ -2,10 +2,9 @@ import { readFileSync, renameSync, writeFileSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import { app } from "electron";
 import type { AppSettings } from "../shared/ipc";
-import { DEFAULT_MEDIA_PREFS, parseMediaPrefs } from "../shared/media";
-import { DEFAULT_SHORTCUTS, parseShortcuts } from "../shared/shortcuts";
-import { isUnattendedCredential, type UnattendedCredential } from "../shared/remote/unattendedAuth";
-import { normalizeServerUrl } from "./security";
+import type { UnattendedCredential } from "../shared/remote/unattendedAuth";
+import { normalizeServerUrl } from "../shared/serverUrl";
+import { DEFAULT_SERVER, defaultSettings, parseSettings, type StoredSettings } from "../shared/settings";
 
 /**
  * Configurações do app, num JSON em `userData`. O apelido mora aqui, e não
@@ -20,63 +19,27 @@ import { normalizeServerUrl } from "./security";
 declare const __MYSCREEN_SERVER_URL__: string;
 
 export const DEFAULT_SERVER_URL =
-  normalizeServerUrl(process.env.MYSCREEN_SERVER_URL || __MYSCREEN_SERVER_URL__) ?? "https://myscreen.haumea.fun";
+  normalizeServerUrl(process.env.MYSCREEN_SERVER_URL || __MYSCREEN_SERVER_URL__) ?? DEFAULT_SERVER;
 
-const DEFAULTS: AppSettings = {
-  serverUrl: DEFAULT_SERVER_URL,
-  shortcutsEnabled: true,
-  shortcuts: DEFAULT_SHORTCUTS,
-  nickname: "",
-  autoDownloadUpdates: true,
-  remoteControlDisabled: false,
-  unattendedAccessEnabled: false,
-  soundboardEnabled: false,
-  media: DEFAULT_MEDIA_PREFS,
-};
+const DEFAULTS = defaultSettings(DEFAULT_SERVER_URL);
 
-interface StoredState {
-  public: AppSettings;
-  unattended: UnattendedCredential | null;
-}
-
-let current: StoredState | null = null;
+let current: StoredSettings | null = null;
 
 function file(): string {
   return path.join(app.getPath("userData"), "settings.json");
 }
 
-function parse(raw: unknown, keepUnattended: UnattendedCredential | null = null): StoredState {
-  const out = { ...DEFAULTS };
-  let unattended = keepUnattended;
-  if (typeof raw === "object" && raw !== null) {
-    const v = raw as Record<string, unknown>;
-    if (typeof v.serverUrl === "string") out.serverUrl = normalizeServerUrl(v.serverUrl) ?? DEFAULTS.serverUrl;
-    if (typeof v.shortcutsEnabled === "boolean") out.shortcutsEnabled = v.shortcutsEnabled;
-    if (typeof v.autoDownloadUpdates === "boolean") out.autoDownloadUpdates = v.autoDownloadUpdates;
-    if (typeof v.remoteControlDisabled === "boolean") out.remoteControlDisabled = v.remoteControlDisabled;
-    if (typeof v.soundboardEnabled === "boolean") out.soundboardEnabled = v.soundboardEnabled;
-    if (typeof v.nickname === "string") out.nickname = v.nickname.trim().slice(0, 64);
-    if ("unattendedAccess" in v) {
-      unattended = isUnattendedCredential(v.unattendedAccess) ? v.unattendedAccess : null;
-    }
-    out.media = parseMediaPrefs(v.media);
-    out.shortcuts = parseShortcuts(v.shortcuts);
-  }
-  out.unattendedAccessEnabled = unattended !== null;
-  return { public: out, unattended };
-}
-
-function load(): StoredState {
+function load(): StoredSettings {
   if (current) return current;
   try {
-    current = parse(JSON.parse(readFileSync(file(), "utf8")));
+    current = parseSettings(JSON.parse(readFileSync(file(), "utf8")), DEFAULTS);
   } catch {
     current = { public: { ...DEFAULTS }, unattended: null };
   }
   return current;
 }
 
-function persist(state: StoredState): void {
+function persist(state: StoredSettings): void {
   try {
     mkdirSync(path.dirname(file()), { recursive: true });
     // Grava num temporário e renomeia: um crash no meio não deixa JSON pela metade.
@@ -102,7 +65,7 @@ export function getUnattendedCredential(): UnattendedCredential | null {
 
 export function updateSettings(patch: Partial<AppSettings>): AppSettings {
   const prev = load();
-  const next = parse({ ...prev.public, ...patch }, prev.unattended);
+  const next = parseSettings({ ...prev.public, ...patch }, DEFAULTS, prev.unattended);
   current = next;
   persist(next);
   return next.public;
@@ -110,7 +73,7 @@ export function updateSettings(patch: Partial<AppSettings>): AppSettings {
 
 export function setUnattendedCredential(cred: UnattendedCredential | null): AppSettings {
   const prev = load();
-  const next: StoredState = {
+  const next: StoredSettings = {
     public: { ...prev.public, unattendedAccessEnabled: cred !== null },
     unattended: cred,
   };

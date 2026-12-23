@@ -174,6 +174,17 @@ export function RoomScreen({ roomId, onLeave }: { roomId: string; onLeave: () =>
     setGeneration((g) => g + 1);
   }, [refreshToken]);
 
+  // No lobby, o Voltar do Android volta para a Início; na chamada, só guarda o app.
+  const inLobby = session === null;
+  useEffect(
+    () =>
+      window.myscreen.mobile?.onBack(() => {
+        if (inLobby) onLeave();
+        return inLobby;
+      }),
+    [inLobby, onLeave],
+  );
+
   if (session) {
     return (
       <Suspense fallback={<Preparing />}>
@@ -211,7 +222,7 @@ export function RoomScreen({ roomId, onLeave }: { roomId: string; onLeave: () =>
         {loading || savedNickname === null || mediaPrefs === null ? (
           <Preparing />
         ) : (
-          <div className="mx-auto w-full max-w-[68rem] px-6 py-8">
+          <div className="mx-auto w-full max-w-[68rem] px-6 py-8 max-sm:px-3 max-sm:py-3">
             {joinError || loadError ? (
               <Sheet className="mb-6 border-alert-line bg-alert-wash px-5 py-3.5">
                 <p role="alert" className="text-[0.875rem] text-alert">

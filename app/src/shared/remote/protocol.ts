@@ -35,6 +35,8 @@ export const ATTR_BY = "rc.by";
 export const ATTR_UAC = "rc.uac";
 /** "1" quando o PC controlado tem senha de acesso direto (admin) configurada. */
 export const ATTR_UNATTENDED = "rc.unattended";
+/** "android" quando o aparelho controlado é um celular ou tablet; ausente, é Windows. */
+export const ATTR_OS = "rc.os";
 
 /** Pedido sem resposta vira recusa. */
 export const CONSENT_TIMEOUT_MS = 30_000;

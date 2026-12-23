@@ -1,3 +1,4 @@
+import { MOBILE, SYSTEM_NAME, SYSTEM_SOUND } from "@/lib/device";
 
 import { ArrowRight, Mic, MicOff, Video, VideoOff, Volume2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -60,7 +61,7 @@ function describeProblem(error: unknown, what: DeviceKind): DeviceProblem {
     // O app já concede a permissão: quem bloqueia aqui é o Windows.
     return {
       kind: "privacy",
-      message: `O Windows está bloqueando ${what === "câmera" ? "a câmera" : "o microfone"}. Em Configurações → Privacidade, libere o acesso para aplicativos da área de trabalho.`,
+      message: `O ${SYSTEM_NAME} está bloqueando ${what === "câmera" ? "a câmera" : "o microfone"}. ${MOBILE ? "Libere em Permissões, nos dados do app." : "Em Configurações → Privacidade, libere o acesso para aplicativos da área de trabalho."}`,
     };
   }
   return { kind: "other", message: `Não foi possível abrir ${what === "câmera" ? "a câmera" : "o microfone"} agora.` };
@@ -367,7 +368,7 @@ export function GreenRoom({
             {audioBlocked ? (
               <p className="mt-2 flex items-start gap-1.5 text-[0.75rem] leading-[1.5] text-ink-3">
                 <Volume2 size={13} strokeWidth={1.5} aria-hidden className="mt-px shrink-0" />
-                Clique ou pressione uma tecla para ativar a medição de áudio.
+                {MOBILE ? "Toque na tela" : "Clique ou pressione uma tecla"} para ativar a medição de áudio.
               </p>
             ) : null}
           </div>
@@ -426,7 +427,7 @@ export function GreenRoom({
                 }}
                 disabled={joining || audioDevices.length === 0}
               >
-                <option value="">{audioDevices.length === 0 ? "Nenhum aparelho encontrado" : "Padrão do Windows"}</option>
+                <option value="">{audioDevices.length === 0 ? "Nenhum aparelho encontrado" : `Padrão do ${SYSTEM_NAME}`}</option>
                 {audioDevices.map((d) => (
                   <option key={d.deviceId} value={d.deviceId}>
                     {d.label || `Microfone ${d.deviceId.slice(0, 4)}`}
@@ -445,7 +446,7 @@ export function GreenRoom({
                 }}
                 disabled={joining || videoDevices.length === 0}
               >
-                <option value="">{videoDevices.length === 0 ? "Nenhum aparelho encontrado" : "Padrão do Windows"}</option>
+                <option value="">{videoDevices.length === 0 ? "Nenhum aparelho encontrado" : `Padrão do ${SYSTEM_NAME}`}</option>
                 {videoDevices.map((d) => (
                   <option key={d.deviceId} value={d.deviceId}>
                     {d.label || `Câmera ${d.deviceId.slice(0, 4)}`}
@@ -467,7 +468,7 @@ export function GreenRoom({
           </Button>
 
           <p className="mt-3 text-[0.75rem] leading-[1.5] text-ink-3">
-            Lá dentro você compartilha a tela com o som do PC e a câmera ao mesmo tempo.
+            Lá dentro você compartilha a tela com o {SYSTEM_SOUND} e a câmera ao mesmo tempo.
           </p>
         </form>
       </div>

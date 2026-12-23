@@ -369,6 +369,28 @@ export interface DesktopBridge {
     download(): void;
     install(): void;
   };
+  /** Só no app de Android: o que não tem par no Windows. */
+  mobile?: MobileBridge;
+}
+
+/** Se este aparelho pode ser controlado: depende do serviço ligado em Acessibilidade. */
+export interface ControlPermission {
+  enabled: boolean;
+  connected: boolean;
+  mayBeRestricted: boolean;
+}
+
+export interface MobileBridge {
+  controlPermission(): ControlPermission;
+  onControlPermission(cb: (status: ControlPermission) => void): () => void;
+  openSettings(page: "accessibility" | "overlay" | "app"): void;
+  /** Abre o "Compartilhar" do Android com o texto (o convite da sala). */
+  share(text: string): void;
+  /**
+   * O botão (ou gesto) Voltar. O último a se inscrever ouve primeiro; quem
+   * devolve true tratou, e ninguém mais é chamado.
+   */
+  onBack(cb: () => boolean): () => void;
 }
 
 /** Mensagem que o preload repassa ao mundo principal com a porta PCM. */

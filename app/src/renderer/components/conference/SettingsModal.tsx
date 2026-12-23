@@ -1,4 +1,5 @@
 
+import { SYSTEM_NAME } from "@/lib/device";
 import { useEffect, useRef, useState } from "react";
 import type { ScreenResolution } from "@shared/media";
 import { CheckCell, Field, inputClass } from "@/components/sheet";
@@ -205,7 +206,7 @@ export function SettingsModal({
                 fallback="Padrão do sistema"
                 selectedId={settings.audioInputId}
                 onSelect={(audioInputId) => onApply({ audioInputId })}
-                emptyMessage="Nenhum microfone listado. Confira se o Windows libera o microfone em Configurações → Privacidade."
+                emptyMessage={`Nenhum microfone listado. Confira se o ${SYSTEM_NAME} libera o microfone para o MyScreen.`}
               />
               <DeviceSelect
                 id="set-cam"
@@ -214,7 +215,7 @@ export function SettingsModal({
                 fallback="Padrão do sistema"
                 selectedId={settings.videoInputId}
                 onSelect={(videoInputId) => onApply({ videoInputId })}
-                emptyMessage="Nenhuma câmera listada. Confira se o Windows libera a câmera em Configurações → Privacidade."
+                emptyMessage={`Nenhuma câmera listada. Confira se o ${SYSTEM_NAME} libera a câmera para o MyScreen.`}
               />
               {canSelectAudioOutput ? (
                 <DeviceSelect
@@ -224,7 +225,7 @@ export function SettingsModal({
                   fallback="Padrão do sistema"
                   selectedId={settings.audioOutputId}
                   onSelect={(audioOutputId) => onApply({ audioOutputId })}
-                  emptyMessage="Nenhum alto-falante listado. Confira os dispositivos de som do Windows."
+                  emptyMessage={`Nenhum alto-falante listado. Confira o som do ${SYSTEM_NAME}.`}
                 />
               ) : null}
             </div>

@@ -7,6 +7,7 @@
     "jsx": "react-jsx",
     "strict": true,
     "noEmit": true,
+    "allowImportingTsExtensions": true,
     "isolatedModules": true,
     "esModuleInterop": true,
     "skipLibCheck": true,
@@ -20,5 +21,5 @@
       "@shared/*": ["src/shared/*"]
     }
   },
-  "include": ["src", "tests", "scripts/*.d.ts", "vite.config.mts", "vitest.config.mts"]
+  "include": ["src", "tests", "scripts/*.d.ts", "vite.config.mts", "vite.mobile.config.mts", "vitest.config.mts"]
 }

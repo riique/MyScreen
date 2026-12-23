@@ -1,4 +1,6 @@
 import { Eye, EyeOff, KeyRound, Lock, X } from "lucide-react";
+import { INSTALL_LABEL, MOBILE, THIS_DEVICE } from "@/lib/device";
+import { ControlPermissionSteps } from "@/components/conference/remote/ControlPermission";
 import { useEffect, useRef, useState } from "react";
 import type { AppSettings, ShortcutAction, UpdateStatus } from "@shared/ipc";
 import { DEFAULT_SHORTCUTS, SHORTCUT_ACTIONS, SHORTCUT_LABEL, shortcutFromKey } from "@shared/shortcuts";
@@ -10,12 +12,15 @@ import { setThemeChoice, setThemeFx, useThemeState } from "@/lib/theme";
 import { THEMES } from "@/lib/themes";
 import { setServerUrlCache } from "@/platform";
 
+/** Como a pessoa controlada encerra na hora. */
+const STOP_HINT = MOBILE ? "“Parar” no topo da tela ou na notificação encerra na hora" : "Ctrl+Alt+Shift+S encerra na hora";
+
 type Section = "tema" | "servidor" | "atalhos" | "controle" | "audios" | "updates";
 
 const NAV: ({ heading: string } | { id: Section; label: string })[] = [
   { heading: "App" },
   { id: "tema", label: "Aparência" },
-  { id: "atalhos", label: "Atalhos globais" },
+  { id: "atalhos", label: MOBILE ? "Atalhos do teclado" : "Atalhos globais" },
   { id: "controle", label: "Controle remoto" },
   { id: "audios", label: "Áudios na chamada" },
   { heading: "Sistema" },
@@ -93,7 +98,7 @@ export function AppSettingsDialog({ open, onClose }: { open: boolean; onClose: (
 
   return (
     <div
-      className="fixed inset-0 z-[100] flex items-center justify-center bg-scrim p-6"
+      className="fixed inset-0 z-[100] flex items-center justify-center bg-scrim p-6 max-sm:p-0"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -104,15 +109,15 @@ export function AppSettingsDialog({ open, onClose }: { open: boolean; onClose: (
         role="dialog"
         aria-modal="true"
         aria-labelledby="app-settings-title"
-        className="flex h-[min(44rem,90vh)] w-full max-w-[62rem] overflow-hidden bg-paper shadow-overlay [border-radius:var(--radius-sheet)] focus:outline-none"
+        className="flex h-[min(44rem,90vh)] w-full max-w-[62rem] overflow-hidden max-sm:h-full max-sm:flex-col max-sm:rounded-none! bg-paper shadow-overlay [border-radius:var(--radius-sheet)] focus:outline-none"
       >
-        <nav aria-label="Seções das configurações" className="flex w-60 shrink-0 flex-col gap-0.5 overflow-y-auto bg-sheet px-3 py-6">
+        <nav aria-label="Seções das configurações" className="flex w-60 shrink-0 flex-col gap-0.5 overflow-y-auto bg-sheet px-3 py-6 max-md:w-48 max-sm:w-full max-sm:flex-row max-sm:overflow-x-auto max-sm:py-2 no-scrollbar">
           <h2 id="app-settings-title" className="sr-only">
             Configurações
           </h2>
           {NAV.map((n) =>
             "heading" in n ? (
-              <span key={n.heading} className="mt-3 px-2.5 pb-1 text-[0.6875rem] font-bold tracking-[0.04em] text-ink-3 uppercase first:mt-0">
+              <span key={n.heading} className="mt-3 px-2.5 pb-1 max-sm:hidden text-[0.6875rem] font-bold tracking-[0.04em] text-ink-3 uppercase first:mt-0">
                 {n.heading}
               </span>
             ) : (
@@ -123,8 +128,8 @@ export function AppSettingsDialog({ open, onClose }: { open: boolean; onClose: (
                 onClick={() => setSection(n.id)}
                 className={
                   section === n.id
-                    ? "h-8 bg-signal-wash px-2.5 text-left text-[0.9375rem] font-medium text-ink [border-radius:6px]"
-                    : "h-8 px-2.5 text-left text-[0.9375rem] font-medium text-ink-2 transition-colors hover:bg-band hover:text-ink [border-radius:6px]"
+                    ? "h-8 max-sm:h-10 shrink-0 bg-signal-wash px-2.5 text-left text-[0.9375rem] font-medium text-ink [border-radius:6px]"
+                    : "h-8 max-sm:h-10 shrink-0 px-2.5 text-left text-[0.9375rem] font-medium text-ink-2 transition-colors hover:bg-band hover:text-ink [border-radius:6px]"
                 }
               >
                 {n.label}
@@ -133,7 +138,7 @@ export function AppSettingsDialog({ open, onClose }: { open: boolean; onClose: (
           )}
         </nav>
 
-        <div className="min-w-0 flex-1 overflow-y-auto px-10 py-8">
+        <div className="min-w-0 flex-1 overflow-y-auto px-10 py-8 max-md:px-5 max-sm:py-4">
           <div className="flex items-start justify-between gap-6">
             <h3 className="text-[1.25rem] font-bold tracking-[-0.01em] text-ink">{current?.label}</h3>
             <button
@@ -145,7 +150,7 @@ export function AppSettingsDialog({ open, onClose }: { open: boolean; onClose: (
               <span className="flex size-9 items-center justify-center rounded-full border-2 border-current">
                 <X size={17} strokeWidth={2} aria-hidden />
               </span>
-              ESC
+              {MOBILE ? null : "ESC"}
             </button>
           </div>
 
@@ -180,7 +185,7 @@ export function AppSettingsDialog({ open, onClose }: { open: boolean; onClose: (
                     checked={theme.fx}
                     onChange={setThemeFx}
                     label="Fundo animado"
-                    note="Neon, corações, rabiscos, brasas e código caindo nos temas que têm. Desligue se o PC estiver no limite durante a transmissão."
+                    note={`Neon, corações, rabiscos, brasas e código caindo nos temas que têm. Desligue se o ${THIS_DEVICE} estiver no limite durante a transmissão.`}
                   />
                 </div>
               </>
@@ -226,7 +231,11 @@ export function AppSettingsDialog({ open, onClose }: { open: boolean; onClose: (
                   disabled={!settings}
                   onChange={(v) => void toggleShortcuts(v)}
                   label="Ligar atalhos durante a chamada"
-                  note="Funcionam com o app fora de foco. Durante a chamada, a combinação deixa de funcionar nos outros programas."
+                  note={
+                    MOBILE
+                      ? "Para quem usa um teclado ligado ao aparelho: valem com o MyScreen na frente. Fora dele, microfone, câmera, tela e sair ficam na notificação da chamada."
+                      : "Funcionam com o app fora de foco. Durante a chamada, a combinação deixa de funcionar nos outros programas."
+                  }
                 />
                 <ShortcutRows settings={settings} onUpdated={setSettings} />
               </div>
@@ -234,13 +243,18 @@ export function AppSettingsDialog({ open, onClose }: { open: boolean; onClose: (
 
             {section === "controle" ? (
               <div>
+                {MOBILE ? (
+                  <div className="mb-4 bg-sheet p-5 [border-radius:var(--radius-sheet)]">
+                    <ControlPermissionSteps />
+                  </div>
+                ) : null}
                 <CheckCell
                   name="set-remote-disabled"
                   checked={settings?.remoteControlDisabled ?? false}
                   disabled={!settings}
                   onChange={(v) => void toggleRemoteDisabled(v)}
                   label="Nunca aceitar pedidos de controle"
-                  note="Com a tela inteira no ar, quem está na sala pode pedir para controlar o seu mouse e teclado — só com o seu clique em “Permitir”. Ligado, ninguém nem vê a opção de pedir. Durante um controle, Ctrl+Alt+Shift+S encerra na hora."
+                  note={`Com a tela inteira no ar, quem está na sala pode pedir para controlar ${MOBILE ? "o seu aparelho" : "o seu mouse e teclado"}, só com o seu “Permitir”. Ligado, ninguém nem vê a opção de pedir. Durante um controle, ${STOP_HINT}.`}
                 />
                 <UnattendedAccessRow settings={settings} onUpdated={(next) => setSettings(next)} />
               </div>
@@ -266,14 +280,18 @@ export function AppSettingsDialog({ open, onClose }: { open: boolean; onClose: (
                   disabled={!settings}
                   onChange={(v) => void toggleAutoDownload(v)}
                   label="Baixar atualizações automaticamente"
-                  note="Baixa em segundo plano assim que sai uma versão nova. Nunca instala no meio de uma chamada; com o app esquecido na bandeja, instala sozinho e volta para lá."
+                  note={
+                    MOBILE
+                      ? "Baixa assim que sai uma versão nova. Quem instala é o Android, com a sua confirmação, e nunca no meio de uma chamada."
+                      : "Baixa em segundo plano assim que sai uma versão nova. Nunca instala no meio de uma chamada; com o app esquecido na bandeja, instala sozinho e volta para lá."
+                  }
                 />
                 <div className="mt-4 flex items-center justify-between gap-4 bg-sheet p-5 [border-radius:var(--radius-sheet)]">
                   <p className="text-[0.8125rem] leading-[1.5] text-ink-3">
-                    Se algo falhar, os registros de erro ajudam a descobrir o porquê. Ficam só neste computador.
+                    Se algo falhar, os registros de erro ajudam a descobrir o porquê. Ficam só neste {THIS_DEVICE}.
                   </p>
                   <Button tone="secondary" onClick={() => window.myscreen.app.openLogs()}>
-                    Abrir registros
+                    {MOBILE ? "Enviar registros" : "Abrir registros"}
                   </Button>
                 </div>
               </div>
@@ -438,7 +456,7 @@ function UnattendedAccessRow({
 
   return (
     <div className="mt-4 bg-sheet p-5 [border-radius:var(--radius-sheet)]">
-      <div className="flex items-start justify-between gap-4">
+      <div className="flex items-start justify-between gap-4 max-sm:flex-col">
         <div className="min-w-0">
           <div className="flex items-center gap-2">
             <KeyRound size={14} strokeWidth={1.75} aria-hidden className="shrink-0 text-ink-2" />
@@ -459,8 +477,8 @@ function UnattendedAccessRow({
             {pausedByDisable
               ? "A senha está salva, mas fica pausada enquanto “Nunca aceitar pedidos de controle” estiver ligado."
               : enabled
-                ? "Com a tela inteira no ar, quem souber a senha pode assumir o controle direto sem o seu clique em “Permitir”. O aviso continua visível na sala e Ctrl+Alt+Shift+S encerra na hora."
-                : "Permite definir uma senha fixa neste computador para que administradores assumam o controle sem esperar aprovação manual."}
+                ? `Com a tela inteira no ar, quem souber a senha pode assumir o controle direto sem o seu “Permitir”. O aviso continua visível e ${STOP_HINT}.`
+                : `Permite definir uma senha fixa neste ${THIS_DEVICE} para que administradores assumam o controle sem esperar aprovação manual.`}
           </p>
           {statusNote && !editing ? (
             <p aria-live="polite" className="mt-1.5 text-[0.8125rem] text-ink-2">
@@ -603,7 +621,7 @@ function UpdatesRow() {
     status.state === "available"
       ? { label: "Baixar", onClick: () => window.myscreen.updates.download() }
       : status.state === "ready"
-        ? { label: "Reiniciar e atualizar", onClick: () => window.myscreen.updates.install() }
+        ? { label: INSTALL_LABEL, onClick: () => window.myscreen.updates.install() }
         : {
             label: "Verificar atualizações",
             onClick: () => window.myscreen.updates.check(),

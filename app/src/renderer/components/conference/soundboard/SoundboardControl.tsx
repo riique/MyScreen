@@ -1,6 +1,7 @@
 import { Check, LoaderCircle, Music, Pencil, Play, RotateCw, Square, Trash2, Upload, X } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { SoundInfo } from "@shared/ipc";
+import { THIS_DEVICE } from "@/lib/device";
 import { cn } from "@/lib/utils";
 import type { SoundboardState } from "./useSoundboard";
 
@@ -87,7 +88,7 @@ export function SoundboardControl({ board }: { board: SoundboardState }) {
         <div
           role="dialog"
           aria-label="Áudios"
-          className="absolute bottom-full left-1/2 z-30 mb-4 flex max-h-[60vh] w-[20rem] -translate-x-1/2 flex-col bg-sheet shadow-overlay [border-radius:var(--radius-cell)]"
+          className="dock-pop absolute bottom-full left-1/2 z-30 mb-4 flex max-h-[60vh] w-[20rem] -translate-x-1/2 flex-col bg-sheet shadow-overlay [border-radius:var(--radius-cell)]"
         >
           <div className="flex items-center gap-2 border-b border-rule px-4 py-3">
             <div className="min-w-0">
@@ -109,7 +110,7 @@ export function SoundboardControl({ board }: { board: SoundboardState }) {
               type="button"
               onClick={() => fileRef.current?.click()}
               disabled={uploading !== null}
-              title="Enviar um áudio do computador para a lista de todos"
+              title={`Enviar um áudio do ${THIS_DEVICE} para a lista de todos`}
               className="ml-auto inline-flex shrink-0 items-center gap-1.5 border border-rule-2 px-2.5 py-1 text-[0.75rem] font-semibold text-ink transition-colors hover:border-rule-3 hover:bg-band disabled:opacity-60 [border-radius:var(--radius-cell)]"
             >
               {uploading ? (
@@ -148,7 +149,7 @@ export function SoundboardControl({ board }: { board: SoundboardState }) {
               <p className="px-4 py-6 text-center text-[0.8125rem] text-ink-3">Carregando…</p>
             ) : sounds.length === 0 ? (
               <p className="px-4 py-6 text-center text-[0.8125rem] text-ink-3">
-                Nenhum áudio no servidor ainda. Use “Importar” para mandar um do computador.
+                Nenhum áudio no servidor ainda. Use “Importar” para mandar um do {THIS_DEVICE}.
               </p>
             ) : (
               <ul aria-label="Áudios do servidor">
@@ -263,7 +264,7 @@ export function SoundboardControl({ board }: { board: SoundboardState }) {
                         <span className="min-w-0 flex-1 truncate text-[0.875rem] text-ink">{s.name}</span>
                         <span className="sr-only">{playing ? " (tocando, clique para parar)" : ""}</span>
                       </button>
-                      <div className="flex shrink-0 items-center gap-0.5 pr-2 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
+                      <div className="flex shrink-0 items-center gap-0.5 pr-2 opacity-0 transition-opacity focus-within:opacity-100 [@media(hover:none)]:opacity-100 group-hover:opacity-100">
                         <button
                           type="button"
                           onClick={() => startEdit(s, "rename")}

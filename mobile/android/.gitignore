@@ -1,0 +1,11 @@
+.gradle/
+.kotlin/
+build/
+local.properties
+keystore.properties
+*.jks
+*.keystore
+# Gerado por `npm run build:mobile` em ../../app
+app/src/main/assets/www/
+.idea/
+*.iml

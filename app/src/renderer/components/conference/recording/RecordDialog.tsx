@@ -1,3 +1,4 @@
+import { MOBILE } from "@/lib/device";
 import { Circle, FolderOpen, MonitorUp, Square, Video, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Track } from "livekit-client";
@@ -138,7 +139,7 @@ export function RecordDialog({
               Gravar
             </h2>
             <p className="mt-1 text-[0.875rem] leading-[1.5] text-ink-2">
-              Escolha quem gravar. Cada câmera e cada tela vira um arquivo separado, com som, na pasta Vídeos\MyScreen.
+              Escolha quem gravar. Cada câmera e cada tela vira um arquivo separado, com som, {MOBILE ? "em Filmes/MyScreen, na galeria" : "na pasta Vídeos\\MyScreen"}.
             </p>
           </div>
           <button

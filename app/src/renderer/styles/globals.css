@@ -1,4 +1,4 @@
-@import "tailwindcss";
+@import "tailwindcss" source("../");
 
 @import "../../../brand/tokens.css";
 
@@ -234,6 +234,51 @@ button {
    baixo do "fechar" do Windows. */
 .titlebar-pad {
   padding-right: calc(var(--titlebar-controls) + 0.5rem);
+}
+
+/* Faixa que rola com o dedo, sem trilho à mostra. */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* No Android não há botões de janela sobre a barra. */
+.mobile {
+  --titlebar-controls: 0px;
+}
+
+/* O app rola por dentro; a página em si nunca balança nem seleciona texto da
+   interface num toque demorado (mensagens e campos, sim). */
+/* Desfocar o que está atrás obriga a placa de vídeo a refazer a conta a cada
+   quadro do vídeo; estes fundos já são quase opacos. */
+.mobile * {
+  backdrop-filter: none !important;
+}
+
+.mobile body {
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+.mobile :is(button, [role="toolbar"], [role="menu"], header, nav) {
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/* Alvo de toque: item de menu com altura de dedo. */
+.mobile [role="menuitem"] {
+  min-height: 2.75rem;
+}
+
+/* Menus da doca, em tela estreita: um painel no pé da tela, sem sair pela borda. */
+@media (max-width: 640px) {
+  .mobile .dock-pop {
+    position: fixed;
+    inset: auto 0.5rem 0.5rem;
+    width: auto;
+    max-height: 70dvh;
+    margin: 0;
+    overflow-y: auto;
+    translate: none;
+  }
 }
 
 /* Em tela cheia o Windows esconde os botões sobrepostos. */
