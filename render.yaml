@@ -1,0 +1,25 @@
+# Deploy temporario do MyScreen (app no Render + midia no LiveKit Cloud).
+services:
+  - type: web
+    name: myscreen-temp
+    runtime: docker
+    plan: free
+    rootDir: web
+    dockerfilePath: ./Dockerfile.render
+    dockerContext: .
+    healthCheckPath: /api/health
+    autoDeployTrigger: "off"
+    envVars:
+      - key: DATABASE_URL
+        value: "file:/app/data/database.sqlite"
+      - key: SOUNDS_DIR
+        value: /app/sounds
+      # Os quatro abaixo sao pedidos no painel. As duas URLs sao a mesma: wss://xxx.livekit.cloud
+      - key: LIVEKIT_URL
+        sync: false
+      - key: NEXT_PUBLIC_LIVEKIT_URL
+        sync: false
+      - key: LIVEKIT_API_KEY
+        sync: false
+      - key: LIVEKIT_API_SECRET
+        sync: false
