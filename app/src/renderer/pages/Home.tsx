@@ -1,7 +1,7 @@
-import { AlertTriangle, Check, Download, LogIn, Settings, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { AlertTriangle, Check, Download, LogIn, RefreshCw, Settings, X } from "lucide-react";
+import { useState } from "react";
 import type { UpdateStatus } from "@shared/ipc";
-import { compareVersions, GENERAL_ROOM_ID, GENERAL_ROOM_TITLE, parseRoomInput } from "@shared/room";
+import { GENERAL_ROOM_ID, GENERAL_ROOM_TITLE, parseRoomInput } from "@shared/room";
 import { AppBar } from "@/components/AppBar";
 import { AppSettingsDialog } from "@/components/AppSettingsDialog";
 import { DownloadFacts, ProgressBar } from "@/components/UpdateProgress";
@@ -41,7 +41,19 @@ function whenLabel(at: number): string {
  * A Início: a Sala Geral num clique, criar ou entrar com código, e as
  * recentes. Nada de vitrine — quem abre o app quer entrar numa sala.
  */
-export function Home({ onEnterRoom }: { onEnterRoom: (id: string) => void }) {
+export function Home({
+  onEnterRoom,
+  update,
+  version,
+  minVersion,
+  updateRequired,
+}: {
+  onEnterRoom: (id: string) => void;
+  update: UpdateStatus;
+  version: string;
+  minVersion: string | null;
+  updateRequired: boolean;
+}) {
   const platform = usePlatform();
   const [title, setTitle] = useState("");
   const [password, setPassword] = useState("");
@@ -51,20 +63,8 @@ export function Home({ onEnterRoom }: { onEnterRoom: (id: string) => void }) {
   const [joinError, setJoinError] = useState<string | null>(null);
   const [recent, setRecent] = useState<RecentRoom[]>(readRecent);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [update, setUpdate] = useState<UpdateStatus>({ state: "idle" });
-  const [version, setVersion] = useState("");
-  const [minVersion, setMinVersion] = useState<string | null>(null);
 
-  useEffect(() => {
-    void window.myscreen.app.info().then((i) => setVersion(i.version));
-    void window.myscreen.updates.status().then(setUpdate);
-    void window.myscreen.api.desktopInfo().then((r) => {
-      if (r.ok) setMinVersion(r.data.minVersion);
-    });
-    return window.myscreen.updates.onStatus(setUpdate);
-  }, []);
-
-  const outdated = Boolean(minVersion && version && compareVersions(version, minVersion) < 0);
+  const outdated = updateRequired;
 
   async function handleCreate(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -128,20 +128,14 @@ export function Home({ onEnterRoom }: { onEnterRoom: (id: string) => void }) {
         </Button>
       </AppBar>
 
-      <UpdateStrip status={update} />
+      {updateRequired ? (
+        <MandatoryUpdateGate status={update} version={version} minVersion={minVersion} />
+      ) : (
+        <>
+          <UpdateStrip status={update} />
 
-      <main className="min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto flex w-full max-w-[52.5rem] flex-col gap-10 px-5 pt-10 pb-14">
-          {outdated ? (
-            <p
-              role="alert"
-              className="flex gap-3 bg-alert-wash px-5 py-4 text-[0.875rem] leading-[1.5] text-alert [border-radius:var(--radius-sheet)]"
-            >
-              <AlertTriangle size={18} strokeWidth={1.75} aria-hidden className="mt-0.5 shrink-0" />
-              Esta versão do app ({version}) é antiga demais para o servidor, que pede a {minVersion} ou mais nova.{" "}
-              {update.state === "ready" ? "A atualização já foi baixada." : "Atualize para entrar nas salas."}
-            </p>
-          ) : null}
+          <main className="min-h-0 flex-1 overflow-y-auto">
+            <div className="mx-auto flex w-full max-w-[52.5rem] flex-col gap-10 px-5 pt-10 pb-14">
 
           {/* A sala de sempre: mesmo código, nada para criar. */}
           <section
@@ -320,9 +314,104 @@ export function Home({ onEnterRoom }: { onEnterRoom: (id: string) => void }) {
           <p className="mx-3 font-mono text-[0.6875rem] text-ink-3">MyScreen {version}</p>
         </div>
       </main>
+        </>
+      )}
 
       <AppSettingsDialog open={settingsOpen} onClose={() => setSettingsOpen(false)} />
     </div>
+  );
+}
+
+/**
+ * Bloqueia o uso do app enquanto houver atualização pendente. Não interrompe
+ * chamadas já abertas, mas impede entrar em salas até reiniciar na versão nova.
+ */
+function MandatoryUpdateGate({
+  status,
+  version,
+  minVersion,
+}: {
+  status: UpdateStatus;
+  version: string;
+  minVersion: string | null;
+}) {
+  return (
+    <main className="flex min-h-0 flex-1 items-center justify-center overflow-y-auto px-5 py-10">
+      <section
+        role="alert"
+        aria-labelledby="mandatory-update-t"
+        className="flex w-full max-w-[30rem] flex-col gap-5 bg-sheet p-7 shadow-lift [border-radius:var(--radius-sheet)]"
+      >
+        <div className="flex items-start gap-3.5">
+          <span
+            aria-hidden
+            className={cn(
+              "mt-0.5 flex size-10 shrink-0 items-center justify-center rounded-full",
+              status.state === "ready" ? "bg-ok/15 text-ok" : "bg-signal-wash text-signal",
+            )}
+          >
+            {status.state === "ready" ? (
+              <Check size={20} strokeWidth={2} />
+            ) : (
+              <Download size={20} strokeWidth={1.75} />
+            )}
+          </span>
+          <div className="min-w-0">
+            <h1 id="mandatory-update-t" className="text-[1.125rem] font-bold tracking-[-0.01em] text-ink">
+              Atualização obrigatória
+            </h1>
+            <p className="mt-1 text-[0.875rem] leading-[1.5] text-ink-2">
+              {status.state === "downloading"
+                ? `Baixando ${status.version ? `a versão ${status.version}` : "a nova versão"}. Assim que terminar, reinicie o MyScreen para continuar.`
+                : status.state === "ready"
+                  ? `A versão ${status.version} já foi baixada. Reinicie o MyScreen para continuar usando.`
+                  : status.state === "available"
+                    ? `A versão ${status.version} está disponível. Atualize o MyScreen para continuar usando.`
+                    : `Esta versão (${version}) é antiga demais para o servidor, que pede a ${minVersion} ou mais nova.`}
+            </p>
+          </div>
+        </div>
+
+        {status.state === "downloading" ? (
+          <div className="flex flex-col gap-2">
+            <ProgressBar percent={status.percent} label={`Download da atualização: ${status.percent}%`} />
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[0.8125rem] text-ink-2">
+              <DownloadFacts status={status} className="flex flex-wrap gap-x-3" />
+              <span className="font-semibold text-ink tabular-nums">{status.percent}%</span>
+            </div>
+          </div>
+        ) : status.state === "ready" ? (
+          <Button tone="primary" size="lg" className="w-full" onClick={() => window.myscreen.updates.install()}>
+            Reiniciar e atualizar
+          </Button>
+        ) : status.state === "available" ? (
+          <Button tone="primary" size="lg" className="w-full" onClick={() => window.myscreen.updates.download()}>
+            Baixar atualização
+          </Button>
+        ) : (
+          <div className="flex flex-col gap-3">
+            {status.state === "error" ? (
+              <p className="flex gap-2 bg-alert-wash px-3.5 py-2.5 text-[0.8125rem] leading-[1.45] text-alert [border-radius:var(--radius-cell)]">
+                <AlertTriangle size={15} strokeWidth={1.75} aria-hidden className="mt-0.5 shrink-0" />
+                {status.message}
+              </p>
+            ) : null}
+            <Button
+              tone="primary"
+              size="lg"
+              className="w-full"
+              disabled={status.state === "checking"}
+              onClick={() => window.myscreen.updates.check()}
+            >
+              <RefreshCw size={16} strokeWidth={1.75} aria-hidden className={cn(status.state === "checking" && "animate-spin")} />
+              {status.state === "checking" ? "Verificando atualizações…" : "Verificar atualizações"}
+            </Button>
+          </div>
+        )}
+
+        {version ? <p className="font-mono text-[0.6875rem] text-ink-3">Versão atual: MyScreen {version}</p> : null}
+      </section>
+    </main>
   );
 }
 

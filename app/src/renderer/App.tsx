@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { UpdateStatus } from "@shared/ipc";
+import { isUpdateRequired } from "@shared/updateGate";
 import { ThemeBackdrop } from "./components/ThemeBackdrop";
 import { Home } from "./pages/Home";
 import { RoomScreen } from "./pages/RoomScreen";
@@ -7,14 +9,32 @@ type View = { name: "home" } | { name: "room"; id: string };
 
 /**
  * Duas telas: a home (criar, entrar, recentes) e a sala (lobby → chamada).
- * Um deep link `myscreen://room/<id>` leva direto à sala.
+ * Um deep link `myscreen://room/<id>` leva direto à sala — exceto quando há
+ * atualização obrigatória pendente.
  */
 export function App() {
   const [view, setView] = useState<View>({ name: "home" });
+  const [update, setUpdate] = useState<UpdateStatus>({ state: "idle" });
+  const [version, setVersion] = useState("");
+  const [minVersion, setMinVersion] = useState<string | null>(null);
   const viewRef = useRef(view);
   viewRef.current = view;
 
+  useEffect(() => {
+    void window.myscreen.app.info().then((i) => setVersion(i.version));
+    void window.myscreen.updates.status().then(setUpdate);
+    void window.myscreen.api.desktopInfo().then((r) => {
+      if (r.ok) setMinVersion(r.data.minVersion);
+    });
+    return window.myscreen.updates.onStatus(setUpdate);
+  }, []);
+
+  const updateRequired = isUpdateRequired(update, version, minVersion);
+  const updateRequiredRef = useRef(updateRequired);
+  updateRequiredRef.current = updateRequired;
+
   const goRoom = useCallback((id: string) => {
+    if (updateRequiredRef.current) return;
     const current = viewRef.current;
     if (current.name === "room") {
       if (current.id === id) return;
@@ -36,7 +56,13 @@ export function App() {
       {view.name === "room" ? (
         <RoomScreen key={view.id} roomId={view.id} onLeave={() => setView({ name: "home" })} />
       ) : (
-        <Home onEnterRoom={goRoom} />
+        <Home
+          onEnterRoom={goRoom}
+          update={update}
+          version={version}
+          minVersion={minVersion}
+          updateRequired={updateRequired}
+        />
       )}
     </>
   );

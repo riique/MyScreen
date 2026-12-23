@@ -90,15 +90,9 @@ export function startUpdater(): void {
       manualCheck = false;
       return finishInstallRequest();
     }
-    const stale = status.state === "ready";
     pending = info;
-    if (getSettings().autoDownloadUpdates || stale || installRequested) {
-      // Pronta mas velha: já aceitou baixar uma versão, a mais nova entra no lugar dela sem perguntar.
-      void startDownload();
-    } else {
-      manualCheck = false;
-      publish({ state: "available", version: info.version });
-    }
+    // Atualização obrigatória: baixa imediatamente assim que encontrar versão nova.
+    void startDownload();
   });
   autoUpdater.on("download-progress", (p) => publish(downloadingStatus(p)));
   autoUpdater.on("update-downloaded", (info) => {
