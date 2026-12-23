@@ -51,8 +51,10 @@ RUN mkdir -p /app/sounds && chown nextjs:nodejs /app/sounds
 COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
 COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static
 
+COPY --from=builder /app/keepalive.mjs ./keepalive.mjs
+
 USER nextjs
 
 EXPOSE 3000
 
-CMD ["node", "server.js"]
+CMD ["node", "--import", "./keepalive.mjs", "server.js"]
