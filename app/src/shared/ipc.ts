@@ -380,6 +380,8 @@ export interface ControlPermission {
   mayBeRestricted: boolean;
 }
 
+export type MobileAudioDevice = "" | "bluetooth" | "wired" | "usb" | "speaker" | "earpiece";
+
 export interface MobileBridge {
   controlPermission(): ControlPermission;
   onControlPermission(cb: (status: ControlPermission) => void): () => void;
@@ -391,6 +393,8 @@ export interface MobileBridge {
    * devolve true tratou, e ninguém mais é chamado.
    */
   onBack(cb: () => boolean): () => void;
+  /** Por onde a chamada fala e ouve, quando a pessoa escolhe; "" deixa o Android seguir o fone. */
+  setAudioDevice(kind: MobileAudioDevice): void;
 }
 
 /** Mensagem que o preload repassa ao mundo principal com a porta PCM. */

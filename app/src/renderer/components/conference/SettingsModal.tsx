@@ -1,5 +1,5 @@
 
-import { SYSTEM_NAME } from "@/lib/device";
+import { MOBILE, SYSTEM_NAME } from "@/lib/device";
 import { useEffect, useRef, useState } from "react";
 import type { ScreenResolution } from "@shared/media";
 import { CheckCell, Field, inputClass } from "@/components/sheet";
@@ -64,8 +64,8 @@ export function SettingsModal({
   onCloseRef.current = onClose;
 
   useEffect(() => setMounted(true), []);
-  // No Chromium do Electron o `setSinkId` sempre existe: o seletor aparece sempre.
-  useEffect(() => setCanSelectAudioOutput(true), []);
+  // No Chromium do Electron o `setSinkId` sempre existe. No Android a saída vai com o microfone.
+  useEffect(() => setCanSelectAudioOutput(!MOBILE), []);
 
   useEffect(() => {
     if (!open) return;
@@ -201,7 +201,7 @@ export function SettingsModal({
             <div className="mt-4 grid gap-4 sm:grid-cols-2">
               <DeviceSelect
                 id="set-mic"
-                label="Microfone"
+                label={MOBILE ? "Microfone e saída de som" : "Microfone"}
                 devices={devices.audioInputs}
                 fallback="Padrão do sistema"
                 selectedId={settings.audioInputId}

@@ -239,6 +239,7 @@ const bridge: DesktopBridge = {
     onControlPermission: host.controlChanged.on,
     openSettings: (page) => tell("app.openSettings", { page }),
     share: (text) => tell("app.share", { text }),
+    setAudioDevice: (kind) => tell("call.audioDevice", { kind }),
     onBack(cb) {
       backs.push(cb);
       return () => {

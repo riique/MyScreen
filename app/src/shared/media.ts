@@ -2,6 +2,8 @@
  * Números da captura e do palco, iguais aos do site. Puros, para teste.
  */
 
+import type { MobileAudioDevice } from "./ipc";
+
 export type ScreenResolution = "720p" | "1080p" | "1440p";
 
 /**
@@ -130,6 +132,17 @@ export function nextAudioOutput(
   if (!wanted || wanted === "default") return null;
   if (available.includes(wanted)) return current === wanted ? null : "wanted";
   return current === wanted ? "default" : null;
+}
+
+/**
+ * No Android o microfone escolhido leva a saída junto, e os nomes da lista são
+ * fixos do WebView ("Speakerphone", "Bluetooth headset"...). Nome desconhecido
+ * vale como automático.
+ */
+export function mobileAudioDevice(label: string | undefined): MobileAudioDevice {
+  const kinds = ["bluetooth", "wired", "usb", "earpiece", "speaker"] as const;
+  const name = label?.toLowerCase() ?? "";
+  return kinds.find((kind) => name.includes(kind)) ?? "";
 }
 
 const BOOL_KEYS = ["audioEnabled", "videoEnabled", "echoCancellation", "noiseSuppression", "autoGainControl"] as const;

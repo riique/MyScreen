@@ -1,5 +1,6 @@
 package app.myscreen.mobile
 
+import android.media.AudioDeviceInfo
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -53,6 +54,24 @@ class PureLogicTest {
         val line = AppLog.redact("""wss://x/rtc?access_token=$jwt&v=1 {"password":"segredo"} Authorization: Bearer abc""")
         for (secret in listOf(jwt, "segredo", "abc")) assertFalse(line, line.contains(secret))
         assertTrue(line.contains("v=1"))
+    }
+
+    @Test
+    fun `o som da chamada prefere o fone ao alto-falante`() {
+        val speaker = AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
+        val earpiece = AudioDeviceInfo.TYPE_BUILTIN_EARPIECE
+        val bluetooth = AudioDeviceInfo.TYPE_BLUETOOTH_SCO
+        val wired = AudioDeviceInfo.TYPE_WIRED_HEADSET
+        assertEquals(bluetooth, AudioRoute.best(listOf(earpiece, speaker, bluetooth)))
+        assertEquals(wired, AudioRoute.best(listOf(speaker, bluetooth, wired)))
+        assertEquals(speaker, AudioRoute.best(listOf(earpiece, speaker)))
+        assertEquals(null, AudioRoute.best(emptyList()))
+        // A escolha da pessoa vem antes, enquanto o aparelho escolhido existir.
+        assertEquals(speaker, AudioRoute.best(listOf(speaker, bluetooth), "speaker"))
+        assertEquals(bluetooth, AudioRoute.best(listOf(speaker, bluetooth, wired), "bluetooth"))
+        assertEquals(speaker, AudioRoute.best(listOf(speaker), "bluetooth"))
+        // Só o canal de música, sem o de voz: ainda não dá para levar a chamada.
+        assertFalse(AudioRoute.isHeadset(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP))
     }
 
     @Test

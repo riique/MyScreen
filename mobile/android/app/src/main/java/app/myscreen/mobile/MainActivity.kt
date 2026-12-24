@@ -73,6 +73,7 @@ class MainActivity : ComponentActivity(), ControlService.Listener {
     private val bridge = Bridge()
     private lateinit var capture: ScreenCapture
     private lateinit var audio: SystemAudio
+    private var callAudio: CallAudio? = null
     private lateinit var storage: Storage
     private lateinit var floating: FloatingWindows
     private lateinit var updater: Updater
@@ -115,6 +116,11 @@ class MainActivity : ComponentActivity(), ControlService.Listener {
         CallService.createChannels(this)
         capture = ScreenCapture(this, bridge)
         audio = SystemAudio(this, bridge)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            callAudio = CallAudio(this) {
+                Toast.makeText(this, "O fone não respondeu. O som voltou para o alto-falante.", Toast.LENGTH_LONG).show()
+            }
+        }
         storage = Storage(this, bridge)
         floating = FloatingWindows(this)
         updater = Updater(this, bridge)
@@ -399,6 +405,10 @@ class MainActivity : ComponentActivity(), ControlService.Listener {
         bridge.onWorker("http", ServerClient::request)
 
         bridge.on("call.state", ::onCallState)
+        bridge.on("call.audioDevice") { c ->
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) callAudio?.pick(c.args.getString("kind"))
+            c.reply()
+        }
         bridge.on("call.notify") { c -> notifyChat(c.args.getString("title"), c.args.getString("body")); c.reply() }
 
         bridge.on("capture.start", ::startCapture)
@@ -483,6 +493,7 @@ class MainActivity : ComponentActivity(), ControlService.Listener {
 
     private fun applyCall() {
         web.keepAlive = call.inRoom
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) callAudio?.setActive(call.inRoom)
         volumeControlStream = if (call.inRoom) AudioManager.STREAM_VOICE_CALL else AudioManager.USE_DEFAULT_STREAM_TYPE
         if (call.inRoom) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)

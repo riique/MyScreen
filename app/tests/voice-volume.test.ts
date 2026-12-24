@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { nextAudioOutput } from "@shared/media";
+import { mobileAudioDevice, nextAudioOutput } from "@shared/media";
 import { readScreenVolume, readVoiceVolume, resetCallVolumes, writeScreenVolume, writeVoiceVolume } from "@/lib/storage";
 
 const KEY = "myscreen:voice-volumes";
@@ -59,5 +59,19 @@ describe("nextAudioOutput", () => {
   it("sem escolha, não mexe", () => {
     expect(nextAudioOutput(undefined, ["default"], "")).toBeNull();
     expect(nextAudioOutput("default", ["default"], "")).toBeNull();
+  });
+});
+
+describe("mobileAudioDevice", () => {
+  it("reconhece os nomes que o WebView dá aos aparelhos", () => {
+    expect(mobileAudioDevice("Bluetooth headset")).toBe("bluetooth");
+    expect(mobileAudioDevice("Wired headset")).toBe("wired");
+    expect(mobileAudioDevice("USB audio")).toBe("usb");
+    expect(mobileAudioDevice("Headset earpiece")).toBe("earpiece");
+    expect(mobileAudioDevice("Speakerphone")).toBe("speaker");
+  });
+  it("o padrão e o desconhecido ficam no automático", () => {
+    expect(mobileAudioDevice(undefined)).toBe("");
+    expect(mobileAudioDevice("Default")).toBe("");
   });
 });

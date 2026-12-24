@@ -44,6 +44,7 @@ import {
   RESOLUTION,
   SCREEN_BITRATE,
   SCREEN_LOW_LAYER,
+  mobileAudioDevice,
   nextAudioOutput,
   screenBitrate,
   type MediaPrefs,
@@ -607,6 +608,10 @@ export function ConferenceStage({
       room.off(RoomEvent.Connected, sync).off(RoomEvent.MediaDevicesChanged, sync);
     };
   }, [room, syncAudioOutput]);
+
+  // No Android o som sai pelo par do microfone escolhido, e quem cuida disso é o app.
+  const pickedAudio = mobileAudioDevice(devices.audioInputs.find((d) => d.deviceId === settings.audioInputId)?.label);
+  useEffect(() => window.myscreen.mobile?.setAudioDevice(pickedAudio), [pickedAudio]);
 
   /* --- Som do PC (módulo nativo) ---------------------------------------- */
   const systemAudioRef = useRef<SystemAudioHandle | null>(null);
