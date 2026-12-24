@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { mobileAudioDevice, nextAudioOutput } from "@shared/media";
+import { mobileAudioDevice, mobileAudioInputs, nextAudioOutput } from "@shared/media";
 import { readScreenVolume, readVoiceVolume, resetCallVolumes, writeScreenVolume, writeVoiceVolume } from "@/lib/storage";
 
 const KEY = "myscreen:voice-volumes";
@@ -73,5 +73,16 @@ describe("mobileAudioDevice", () => {
   it("o padrão e o desconhecido ficam no automático", () => {
     expect(mobileAudioDevice(undefined)).toBe("");
     expect(mobileAudioDevice("Default")).toBe("");
+  });
+  it("a lista sai em português e sem o padrão repetido", () => {
+    const list = [
+      { deviceId: "default", label: "" },
+      { deviceId: "a", label: "Speakerphone" },
+      { deviceId: "b", label: "Bluetooth headset" },
+    ] as MediaDeviceInfo[];
+    expect(mobileAudioInputs(list)).toEqual([
+      { deviceId: "a", label: "Alto-falante" },
+      { deviceId: "b", label: "Fone Bluetooth" },
+    ]);
   });
 });

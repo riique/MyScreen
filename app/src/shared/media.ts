@@ -145,6 +145,24 @@ export function mobileAudioDevice(label: string | undefined): MobileAudioDevice 
   return kinds.find((kind) => name.includes(kind)) ?? "";
 }
 
+const MOBILE_AUDIO_NAMES: Record<Exclude<MobileAudioDevice, "">, string> = {
+  bluetooth: "Fone Bluetooth",
+  wired: "Fone com fio",
+  usb: "Áudio USB",
+  speaker: "Alto-falante",
+  earpiece: "Fone de ouvido do aparelho",
+};
+
+/** Os microfones do Android com nome em português, sem o "default" que repete o padrão do sistema. */
+export function mobileAudioInputs(devices: readonly MediaDeviceInfo[]): { deviceId: string; label: string }[] {
+  return devices
+    .filter((d) => d.deviceId !== "default")
+    .map(({ deviceId, label }) => {
+      const kind = mobileAudioDevice(label);
+      return { deviceId, label: kind ? MOBILE_AUDIO_NAMES[kind] : label };
+    });
+}
+
 const BOOL_KEYS = ["audioEnabled", "videoEnabled", "echoCancellation", "noiseSuppression", "autoGainControl"] as const;
 const ID_KEYS = ["audioInputId", "videoInputId", "audioOutputId"] as const;
 

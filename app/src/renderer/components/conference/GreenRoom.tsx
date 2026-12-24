@@ -2,7 +2,7 @@ import { MOBILE, SYSTEM_NAME, SYSTEM_SOUND } from "@/lib/device";
 
 import { ArrowRight, Mic, MicOff, Video, VideoOff, Volume2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { MediaPrefs } from "@shared/media";
+import { mobileAudioInputs, type MediaPrefs } from "@shared/media";
 import { Button, Field, Select, Sheet, Stamp, inputClass } from "@/components/sheet";
 import { writeMediaPrefs } from "@/lib/storage";
 
@@ -428,7 +428,7 @@ export function GreenRoom({
                 disabled={joining || audioDevices.length === 0}
               >
                 <option value="">{audioDevices.length === 0 ? "Nenhum aparelho encontrado" : `Padrão do ${SYSTEM_NAME}`}</option>
-                {audioDevices.map((d) => (
+                {(MOBILE ? mobileAudioInputs(audioDevices) : audioDevices).map((d) => (
                   <option key={d.deviceId} value={d.deviceId}>
                     {d.label || `Microfone ${d.deviceId.slice(0, 4)}`}
                   </option>

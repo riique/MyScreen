@@ -1,7 +1,7 @@
 
 import { MOBILE, SYSTEM_NAME } from "@/lib/device";
 import { useEffect, useRef, useState } from "react";
-import type { ScreenResolution } from "@shared/media";
+import { mobileAudioInputs, type ScreenResolution } from "@shared/media";
 import { CheckCell, Field, inputClass } from "@/components/sheet";
 
 const TITLE_ID = "settings-modal-title";
@@ -202,7 +202,7 @@ export function SettingsModal({
               <DeviceSelect
                 id="set-mic"
                 label={MOBILE ? "Microfone e saída de som" : "Microfone"}
-                devices={devices.audioInputs}
+                devices={MOBILE ? mobileAudioInputs(devices.audioInputs) : devices.audioInputs}
                 fallback="Padrão do sistema"
                 selectedId={settings.audioInputId}
                 onSelect={(audioInputId) => onApply({ audioInputId })}
@@ -257,7 +257,7 @@ function DeviceSelect({
 }: {
   id: string;
   label: string;
-  devices: MediaDeviceInfo[];
+  devices: { deviceId: string; label: string }[];
   fallback: string;
   selectedId?: string;
   onSelect: (deviceId: string | undefined) => void;

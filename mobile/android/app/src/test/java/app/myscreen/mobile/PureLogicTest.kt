@@ -70,8 +70,10 @@ class PureLogicTest {
         assertEquals(speaker, AudioRoute.best(listOf(speaker, bluetooth), "speaker"))
         assertEquals(bluetooth, AudioRoute.best(listOf(speaker, bluetooth, wired), "bluetooth"))
         assertEquals(speaker, AudioRoute.best(listOf(speaker), "bluetooth"))
-        // Só o canal de música, sem o de voz: ainda não dá para levar a chamada.
+        // O canal de música não serve ao modo de comunicação: tem caminho próprio.
         assertFalse(AudioRoute.isHeadset(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP))
+        assertTrue(AudioRoute.isMusicOnly(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP))
+        assertFalse(AudioRoute.isMusicOnly(bluetooth))
     }
 
     @Test

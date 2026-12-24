@@ -62,8 +62,8 @@ Com outro app na frente, os vídeos dos outros param de chegar (menos o de janel
 
 Com o microfone aberto, o fone (com fio, USB ou Bluetooth) assume a chamada ao ser conectado, e o alto-falante
 volta ao ser retirado. No Android 12 ou mais novo quem faz isso é o `CallAudio.kt`: o WebView escolhe o aparelho
-uma vez só, ao abrir o microfone, e não confere se o canal de voz do Bluetooth abriu. Se o fone não responde, o
-som volta ao alto-falante com um aviso. A escolha manual fica em Configurações de mídia. Cada troca vai para o
+uma vez só, ao abrir o microfone, e não confere se o canal de voz do Bluetooth abriu. Num fone que
+só tem canal de música, ou cujo canal de voz não abre, o som sai pelo de música e o microfone é o do aparelho. A escolha manual fica em Configurações de mídia. Cada troca vai para o
 registro do app.
 
 ## Desenvolver
