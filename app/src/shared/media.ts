@@ -20,6 +20,16 @@ export const SCREEN_BITRATE: Record<ScreenResolution, number> = {
 /** Teto da câmera (camada de 720p). */
 export const CAMERA_BITRATE = 2_500_000;
 
+/**
+ * A câmera do celular e do tablet: metade dos pixels e menos quadros que no PC.
+ * O codificador costuma ser a CPU, a mesma que decodifica o vídeo dos outros.
+ */
+export const MOBILE_CAMERA = { width: 960, height: 540, frameRate: 24 } as const;
+export const MOBILE_CAMERA_BITRATE = 1_400_000;
+
+/** Quadros por segundo que o celular pede de cada vídeo: a tela a 60 dobraria o trabalho dele. */
+export const MOBILE_VIEW_FPS = 30;
+
 export function screenBitrate(resolution: ScreenResolution, fps: number): number {
   const factor = fps >= 60 ? 1.5 : 1;
   return Math.round(SCREEN_BITRATE[resolution] * factor);

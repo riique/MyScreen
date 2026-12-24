@@ -66,6 +66,12 @@ uma vez só, ao abrir o microfone, e não confere se o canal de voz do Bluetooth
 só tem canal de música, ou cujo canal de voz não abre, o som sai pelo de música e o microfone é o do aparelho. A escolha manual fica em Configurações de mídia. Cada troca vai para o
 registro do app.
 
+## Leveza na chamada
+
+O aparelho codifica a câmera e a tela e decodifica o vídeo de todos ao mesmo tempo. Por isso, na chamada, só no
+Android: a câmera vai em 540p a 24 FPS (720p a 30 no Windows), os vídeos recebidos chegam a no máximo 30 FPS, os
+quadros pequenos pedem a camada leve, o visor fica em 60 Hz e o fundo animado do tema para.
+
 ## Desenvolver
 
 Precisa do JDK 21 e do Android SDK (`ANDROID_HOME`, ou `sdk.dir` em `mobile/android/local.properties`).

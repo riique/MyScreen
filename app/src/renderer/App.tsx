@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { UpdateStatus } from "@shared/ipc";
 import { isUpdateRequired } from "@shared/updateGate";
 import { ThemeBackdrop } from "./components/ThemeBackdrop";
+import { MOBILE } from "./lib/device";
 import { Home } from "./pages/Home";
 import { RoomScreen } from "./pages/RoomScreen";
 
@@ -52,7 +53,7 @@ export function App() {
 
   return (
     <>
-      <ThemeBackdrop />
+      <ThemeBackdrop calm={MOBILE && view.name === "room"} />
       {view.name === "room" ? (
         <RoomScreen key={view.id} roomId={view.id} onLeave={() => setView({ name: "home" })} />
       ) : (

@@ -497,6 +497,8 @@ class MainActivity : ComponentActivity(), ControlService.Listener {
         volumeControlStream = if (call.inRoom) AudioManager.STREAM_VOICE_CALL else AudioManager.USE_DEFAULT_STREAM_TYPE
         if (call.inRoom) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        // Os vídeos vão no máximo a 60: um visor de 90 ou 120 Hz só dobraria o trabalho da placa de vídeo.
+        window.attributes = window.attributes.apply { preferredRefreshRate = if (call.inRoom) 60f else 0f }
     }
 
     private fun quality(a: JSONObject) = ScreenCapture.Quality(
