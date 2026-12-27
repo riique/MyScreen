@@ -30,6 +30,73 @@
   unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 
+/* Fontes empacotadas para as peles Omori (traço manual) e Doki Doki Literature
+   Club (display arredondado estilo Riffic + corpo amigável estilo Aller). */
+@font-face {
+  font-family: "Patrick Hand";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 400;
+  src: url("../fonts/patrick-hand-400-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: "Patrick Hand";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 400;
+  src: url("../fonts/patrick-hand-400-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Patrick Hand SC";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 400;
+  src: url("../fonts/patrick-hand-sc-400-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: "Patrick Hand SC";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 400;
+  src: url("../fonts/patrick-hand-sc-400-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Fredoka";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 300 700;
+  src: url("../fonts/fredoka-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: "Fredoka";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 300 700;
+  src: url("../fonts/fredoka-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Nunito";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 200 900;
+  src: url("../fonts/nunito-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: "Nunito";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 200 900;
+  src: url("../fonts/nunito-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
 /* A troca de tema é instantânea na carga e suave só quando a pessoa clica:
    o script de tema liga esta classe por um instante. */
 :root.theme-switching *,
@@ -400,41 +467,283 @@ body,
   background-color: rgb(255 0 140 / 0.45);
 }
 
-/* --- Doki Doki: tudo arredondado e macio ----------------------------------- */
+/* --- Doki Doki Literature Club: visual novel Ren'Py, bolinhas e caixa rosa - */
 :root[data-skin="doki"] {
-  --radius-sheet: 20px;
-  --radius-cell: 12px;
-  --shadow-lift: 0 1px 2px rgb(232 72 140 / 0.12), 0 12px 28px -14px rgb(232 72 140 / 0.45);
-  --shadow-overlay: 0 0 0 1px rgb(232 72 140 / 0.18), 0 22px 50px -16px rgb(232 72 140 / 0.5);
-  --shadow-dock: 0 0 0 1px rgb(232 72 140 / 0.16), 0 14px 32px -14px rgb(232 72 140 / 0.45);
-  --color-scrim: rgb(120 30 80 / 0.35);
+  --radius-sheet: 14px;
+  --radius-cell: 10px;
+  --shadow-lift: 0 0 0 2.5px #ffb3d9, 0 10px 24px -12px rgb(184 50 122 / 0.35);
+  --shadow-overlay: 0 0 0 3px #ffb3d9, 0 0 0 5px #ffffff, 0 22px 50px -14px rgb(184 50 122 / 0.42);
+  --shadow-dock: 0 0 0 2.5px #ffb3d9, 0 14px 30px -12px rgb(184 50 122 / 0.38);
+  --color-scrim: rgb(92 24 66 / 0.42);
 }
-:root[data-skin="doki"] .bg-signal {
-  box-shadow: 0 6px 16px -8px rgb(232 72 140 / 0.9);
+:root[data-skin="doki"] .app-floor {
+  background-color: color-mix(in srgb, #fffbfd 16%, transparent);
+}
+:root[data-skin="doki"] header.app-drag {
+  border-bottom: 3px solid transparent;
+  background:
+    linear-gradient(#ffe6f3, #ffe6f3) padding-box,
+    linear-gradient(90deg, #ff94c8 0 25%, #84d4ff 25% 50%, #c194ec 50% 75%, #6cd692 75% 100%) border-box;
+}
+:root[data-skin="doki"] header.app-drag > span:first-child > span:last-child {
+  font-family: var(--font-display);
+  font-weight: 600;
+  color: #8f1f5e;
+  text-shadow:
+    -1px -1px 0 #ffffff,
+    1px -1px 0 #ffffff,
+    -1px 1px 0 #ffffff,
+    1px 1px 0 #ffffff;
+}
+:root[data-skin="doki"] :is(h1, h2, h3):not(.text-white) {
+  font-family: var(--font-display);
+  font-weight: 600;
+  letter-spacing: 0.005em;
+  color: #8f1f5e;
+  text-shadow:
+    -1.5px -1.5px 0 #ffffff,
+    1.5px -1.5px 0 #ffffff,
+    -1.5px 1.5px 0 #ffffff,
+    1.5px 1.5px 0 #ffffff,
+    0 2px 6px rgb(184 50 122 / 0.22);
+}
+:root[data-skin="doki"] :is(main section.bg-sheet, [role="dialog"] .bg-sheet:not(nav):not(.theme-card), .theme-gift, .dock-pop) {
+  border: 3px solid #ffb3d9;
+  box-shadow:
+    inset 0 0 0 2px rgb(255 255 255 / 0.88),
+    0 10px 24px -14px rgb(184 50 122 / 0.32);
+}
+:root[data-skin="doki"] [role="dialog"] {
+  border: 3px solid #ffb3d9;
+  box-shadow:
+    0 0 0 3px #ffffff,
+    0 0 0 5.5px #f7a6d0,
+    0 22px 50px -14px rgb(184 50 122 / 0.42);
+}
+:root[data-skin="doki"] .theme-card[aria-checked="true"] {
+  box-shadow:
+    0 0 0 2px #ffffff,
+    0 0 0 4px #d94f9a,
+    0 10px 22px -10px rgb(184 50 122 / 0.42);
+}
+:root[data-skin="doki"] nav[aria-label="Seções das configurações"] {
+  background-color: #ffe2f1;
+  border-right: 2.5px solid #f4a4ce;
+}
+@media (max-width: 640px) {
+  :root[data-skin="doki"] nav[aria-label="Seções das configurações"] {
+    border-right: none;
+    border-bottom: 2.5px solid #f4a4ce;
+  }
+}
+:root[data-skin="doki"] nav[aria-label="Seções das configurações"] button[aria-current="page"] {
+  background-color: #ffffff;
+  color: #8f1f5e;
+  font-weight: 700;
+  border: 2px solid #f49ac8;
+  border-radius: 10px;
+  box-shadow: 0 3px 10px -4px rgb(184 50 122 / 0.35);
+}
+:root[data-skin="doki"] :is(button, a).bg-signal {
+  font-family: var(--font-display);
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  border: 2px solid #ffbde1;
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.35),
+    0 6px 16px -6px rgb(184 50 122 / 0.72);
+}
+:root[data-skin="doki"] :is(button, a).bg-signal:hover:not(:disabled) {
+  border-color: #ffffff;
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.45),
+    0 8px 20px -6px rgb(184 50 122 / 0.85);
+}
+:root[data-skin="doki"] button.bg-rule-2 {
+  background-color: #ffe8f4;
+  border: 2px solid #f7a6d0;
+  box-shadow: inset 0 0 0 1.5px rgb(255 255 255 / 0.8);
+}
+:root[data-skin="doki"] button.bg-rule-2:hover:not(:disabled) {
+  background-color: #ffd4ea;
+  border-color: #d94f9a;
+}
+:root[data-skin="doki"] :is(input:not([type="checkbox"]):not([type="radio"]), textarea, select) {
+  background-color: #ffffff;
+  border: 2px solid #f5b0d4;
+}
+:root[data-skin="doki"] :is(input:not([type="checkbox"]):not([type="radio"]), textarea, select):focus {
+  border-color: #b8327a;
+  box-shadow: 0 0 0 3px rgb(255 189 225 / 0.65);
 }
 :root[data-skin="doki"] ::selection {
-  background-color: rgb(255 140 198 / 0.45);
+  background-color: #ffbde1;
+  color: #441634;
+}
+:root[data-skin="doki"] ::-webkit-scrollbar-track {
+  background: #fff7fb;
+}
+:root[data-skin="doki"] ::-webkit-scrollbar-thumb {
+  background: #f4a4ce;
+  border-color: #fff7fb;
+}
+:root[data-skin="doki"] ::-webkit-scrollbar-thumb:hover {
+  background: #d96ca6;
 }
 
-/* --- Omori: traço preto e sombra chapada, como papel recortado ------------- */
+/* --- Omori: Espaço Branco, caixas de RPG preto-e-branco e Mão Vermelha ----- */
 :root[data-skin="omori"] {
-  --radius-sheet: 6px;
-  --radius-cell: 4px;
-  --shadow-lift: 0 0 0 2px #000, 4px 4px 0 0 #000;
-  --shadow-overlay: 0 0 0 2px #000, 6px 6px 0 0 #000;
-  --shadow-dock: 0 0 0 2px #000, 4px 4px 0 0 #000;
-  --color-scrim: rgb(255 255 255 / 0.7);
+  --radius-sheet: 0px;
+  --radius-cell: 0px;
+  --shadow-lift: 0 0 0 2px #000000, 0 0 0 4px #ffffff, 0 0 0 5.5px #000000;
+  --shadow-overlay: 0 0 0 2px #000000, 0 0 0 5px #ffffff, 0 0 0 7px #000000, 0 20px 44px -12px rgb(0 0 0 / 0.28);
+  --shadow-dock: 0 0 0 2px #000000, 0 0 0 4px #ffffff, 0 0 0 6px #000000;
+  --color-scrim: rgb(255 255 255 / 0.78);
+}
+:root[data-skin="omori"] body {
+  letter-spacing: 0.015em;
+}
+:root[data-skin="omori"] .app-floor {
+  background-color: color-mix(in srgb, #ffffff 12%, transparent);
+}
+:root[data-skin="omori"] header.app-drag {
+  background-color: #ffffff;
+  border-bottom: 2px solid #000000;
+}
+:root[data-skin="omori"] header.app-drag > span:first-child > span:last-child {
+  font-family: var(--font-display);
+  font-weight: 400;
+  font-size: 1.0625rem;
+  letter-spacing: 0.06em;
+}
+:root[data-skin="omori"] header.app-drag button {
+  font-family: var(--font-display);
+  font-weight: 400;
+  letter-spacing: 0.04em;
 }
 :root[data-skin="omori"] :is(h1, h2, h3) {
-  font-weight: 700;
-  letter-spacing: 0.01em;
+  font-family: var(--font-display);
+  font-weight: 400;
+  letter-spacing: 0.045em;
+  line-height: 1.2;
 }
-:root[data-skin="omori"] .bg-signal {
-  box-shadow: 3px 3px 0 0 #b9a6ff;
+:root[data-skin="omori"] .theme-card .font-semibold {
+  font-family: var(--font-display);
+  font-weight: 400;
+  font-size: 0.9375rem;
+  letter-spacing: 0.04em;
+}
+:root[data-skin="omori"] .theme-card[aria-checked="true"] {
+  box-shadow: 0 0 0 2px #ffffff, 0 0 0 4px #000000;
+}
+:root[data-skin="omori"] :is(main section.bg-sheet, [role="dialog"] .bg-sheet:not(nav):not(.theme-card), .theme-gift, .dock-pop) {
+  background-color: #ffffff;
+  border: 2px solid #000000;
+  box-shadow: 0 0 0 2px #ffffff, 0 0 0 3.5px #000000;
+}
+:root[data-skin="omori"] [role="dialog"] {
+  border: 2px solid #000000;
+  box-shadow:
+    0 0 0 3px #ffffff,
+    0 0 0 5.5px #000000,
+    0 20px 44px -12px rgb(0 0 0 / 0.28);
+}
+:root[data-skin="omori"] [role="dialog"] button[aria-label="Fechar configurações"] > span {
+  border-radius: 0px;
+}
+:root[data-skin="omori"] nav[aria-label="Seções das configurações"] {
+  background-color: #ffffff;
+  border-right: 2px solid #000000;
+}
+@media (max-width: 640px) {
+  :root[data-skin="omori"] nav[aria-label="Seções das configurações"] {
+    border-right: none;
+    border-bottom: 2px solid #000000;
+  }
+}
+:root[data-skin="omori"] nav[aria-label="Seções das configurações"] button {
+  border-radius: 0px;
+}
+:root[data-skin="omori"] nav[aria-label="Seções das configurações"] button[aria-current="page"] {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  background-color: #000000;
+  color: #ffffff;
+  font-family: var(--font-display);
+  font-weight: 400;
+  letter-spacing: 0.04em;
+  border: 2px solid #000000;
+  box-shadow: inset 0 0 0 1.5px #ffffff;
+}
+/* O ponteiro vermelho clássico dos menus do OMORI. */
+:root[data-skin="omori"] nav[aria-label="Seções das configurações"] button[aria-current="page"]::before {
+  content: "";
+  width: 14px;
+  height: 11px;
+  flex: none;
+  background: center / contain no-repeat
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 12'%3E%3Cpath d='M1 4.5h8.2L7.3 2.4c-.4-.4-.2-1.1.4-1.2.4-.1.7.1 1 .3l5.7 3.8c.5.3.5 1.1 0 1.4l-5.7 3.8c-.6.4-1.4-.1-1.3-.8 0-.3.2-.5.4-.7l1.4-1.5H1c-.5 0-.8-.5-.8-1.5S.5 4.5 1 4.5Z' fill='%23ff2b3a' stroke='%23ffffff' stroke-width='0.8'/%3E%3C/svg%3E");
+}
+:root[data-skin="omori"] :is(button, a).bg-signal {
+  background-color: #000000;
+  color: #ffffff;
+  font-family: var(--font-display);
+  font-weight: 400;
+  letter-spacing: 0.05em;
+  border: 2px solid #000000;
+  box-shadow: inset 0 0 0 2px #ffffff;
+}
+:root[data-skin="omori"] :is(button, a).bg-signal:hover:not(:disabled) {
+  background-color: #000000;
+  box-shadow: inset 0 0 0 2px #d61f2c;
+}
+:root[data-skin="omori"] button.bg-rule-2 {
+  background-color: #ffffff;
+  color: #000000;
+  font-family: var(--font-display);
+  font-weight: 400;
+  letter-spacing: 0.04em;
+  border: 2px solid #000000;
+}
+:root[data-skin="omori"] button.bg-rule-2:hover:not(:disabled) {
+  background-color: #000000;
+  color: #ffffff;
+  box-shadow: inset 0 0 0 2px #ffffff;
+}
+:root[data-skin="omori"] :is(input:not([type="checkbox"]):not([type="radio"]), textarea, select) {
+  background-color: #ffffff;
+  border: 2px solid #000000;
+  border-radius: 0px;
+}
+:root[data-skin="omori"] :is(input:not([type="checkbox"]):not([type="radio"]), textarea, select):focus {
+  border-color: #d61f2c;
+  box-shadow: inset 0 0 0 1px #d61f2c;
+}
+:root[data-skin="omori"] :focus-visible {
+  outline: 2px solid #d61f2c;
+  outline-offset: 2px;
+  border-radius: 0px;
 }
 :root[data-skin="omori"] ::selection {
-  background-color: #000;
-  color: #fff;
+  background-color: #000000;
+  color: #ffffff;
+}
+:root[data-skin="omori"] ::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+:root[data-skin="omori"] ::-webkit-scrollbar-track {
+  background: #ffffff;
+  border-left: 1px solid #000000;
+}
+:root[data-skin="omori"] ::-webkit-scrollbar-thumb {
+  background: #000000;
+  border: 2px solid #ffffff;
+  border-radius: 0px;
+}
+:root[data-skin="omori"] ::-webkit-scrollbar-thumb:hover {
+  background: #d61f2c;
 }
 
 /* --- Shadow: lâmina, itálico e brasa ---------------------------------------- */

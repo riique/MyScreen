@@ -1,5 +1,6 @@
 import { Check, Lock, Monitor } from "lucide-react";
 import { THEME_LIST, themeSwatch, THEMES, type ThemeChoice, type ThemeDef, type ThemeId } from "@/lib/themes";
+import { DDLC_ART, OMORI_ART } from "@/lib/themeArt";
 import { SYSTEM_NAME } from "@/lib/device";
 import { cn } from "@/lib/utils";
 
@@ -105,17 +106,39 @@ function ThemeCard({
 export function ThemePreview({ id, className }: { id: ThemeId; className?: string }) {
   const s = themeSwatch(id);
   const def = THEMES[id];
-  const radius = id === "doki" ? 9 : id === "omori" || id === "shadow" ? 3 : id === "matrix" || id === "cyberpunk" ? 1 : 6;
-  const cardShadow = id === "omori" ? "0 0 0 1.5px #000, 3px 3px 0 0 #000" : "none";
+  const radius = id === "omori" ? 0 : id === "doki" ? 7 : id === "shadow" ? 3 : id === "matrix" || id === "cyberpunk" ? 1 : 6;
+  const cardShadow =
+    id === "omori"
+      ? "0 0 0 1.5px #000, 0 0 0 3px #fff, 0 0 0 4px #000"
+      : id === "doki"
+        ? "inset 0 0 0 1px rgba(255,255,255,0.85), 0 3px 8px -3px rgba(184,50,122,0.32)"
+        : "none";
+  const cardBorder = id === "omori" ? "none" : id === "doki" ? "1.5px solid #f7a6d0" : `1px solid ${s.rule}`;
+  const cardBg = id === "omori" ? "#ffffff" : s.sheet;
   return (
     <span
       aria-hidden
       className={cn("relative block aspect-[16/9] w-full overflow-hidden", className)}
-      style={{ background: def.backdrop ?? s.paper }}
+      style={{ background: id === "doki" ? "#ffffff" : (def.backdrop ?? s.paper) }}
     >
       <PreviewOrnament id={id} />
-      <span className="absolute inset-x-0 top-0 flex h-[14%] items-center gap-1 px-2" style={{ background: s.bar }}>
-        <span className="size-1.5 rounded-full" style={{ background: s.brand }} />
+      <span
+        className="absolute inset-x-0 top-0 flex h-[14%] items-center gap-1 px-2"
+        style={{
+          background: id === "omori" ? "#ffffff" : s.bar,
+          borderBottom: id === "omori" ? "1.5px solid #000000" : id === "doki" ? "1.5px solid #f4a4ce" : "none",
+        }}
+      >
+        {id === "doki" ? (
+          <span className="flex items-center gap-0.5">
+            <span className="size-1 rounded-full" style={{ background: "#ff85c0" }} />
+            <span className="size-1 rounded-full" style={{ background: "#6ecbff" }} />
+            <span className="size-1 rounded-full" style={{ background: "#b380e6" }} />
+            <span className="size-1 rounded-full" style={{ background: "#4ec97b" }} />
+          </span>
+        ) : (
+          <span className="size-1.5" style={{ background: s.brand, borderRadius: id === "omori" ? 0 : 9999 }} />
+        )}
         <span className="h-1 w-8 rounded-full opacity-60" style={{ background: s.ink }} />
         <span className="ml-auto flex gap-1">
           <span className="h-1 w-1.5 opacity-50" style={{ background: s.ink }} />
@@ -124,25 +147,54 @@ export function ThemePreview({ id, className }: { id: ThemeId; className?: strin
       </span>
       {/* Um cartão de sala. */}
       <span
-        className="absolute top-[24%] left-[7%] flex h-[44%] w-[52%] flex-col justify-between p-2"
-        style={{ background: s.sheet, borderRadius: radius, boxShadow: cardShadow, border: id === "omori" ? "none" : `1px solid ${s.rule}` }}
+        className="absolute top-[22%] left-[7%] flex h-[41%] w-[50%] flex-col justify-between p-2"
+        style={{ background: cardBg, borderRadius: radius, boxShadow: cardShadow, border: cardBorder }}
       >
-        <span className="block h-1.5 w-[70%] rounded-full" style={{ background: s.ink }} />
+        <span className="block h-1.5 w-[70%] rounded-full" style={{ background: id === "doki" ? "#8f1f5e" : s.ink }} />
         <span className="block h-1 w-[45%] rounded-full" style={{ background: s.ink3 }} />
         <span
-          className="block h-[26%] w-[58%]"
+          className="relative block h-[26%] w-[58%]"
           style={{
             background: id === "vaporwave" ? "linear-gradient(90deg,#ff71ce,#b967ff)" : s.signal,
             borderRadius: radius,
-            boxShadow: id === "cyberpunk" || id === "shadow" || id === "matrix" ? `0 0 10px -1px ${s.signal}` : "none",
+            border: id === "doki" ? "1px solid #ffbde1" : "none",
+            boxShadow:
+              id === "omori"
+                ? "inset 0 0 0 1px #ffffff, 0 0 0 1px #000000"
+                : id === "cyberpunk" || id === "shadow" || id === "matrix"
+                  ? `0 0 10px -1px ${s.signal}`
+                  : "none",
           }}
-        />
+        >
+          {id === "omori" ? (
+            <span className="absolute top-1/2 -left-2 h-1.5 w-1.5 -translate-y-1/2 bg-[#d61f2c]" />
+          ) : null}
+        </span>
       </span>
       {/* Balões de chat. */}
-      <span className="absolute top-[26%] right-[7%] flex w-[30%] flex-col items-end gap-1.5">
-        <span className="block h-2.5 w-full" style={{ background: s.sheet, borderRadius: radius, border: `1px solid ${s.rule}` }} />
-        <span className="block h-2.5 w-[70%]" style={{ background: s.signal, opacity: 0.85, borderRadius: radius }} />
-        <span className="block h-2.5 w-[85%]" style={{ background: s.sheet, borderRadius: radius, border: `1px solid ${s.rule}` }} />
+      <span
+        className={cn(
+          "absolute top-[23%] flex w-[20%] flex-col items-end gap-1.5",
+          id === "doki" ? "right-[25%]" : id === "omori" ? "right-[18%]" : "right-[7%] w-[30%]",
+        )}
+      >
+        <span
+          className="block h-2.5 w-full"
+          style={{
+            background: cardBg,
+            borderRadius: radius,
+            border: id === "omori" ? "1.25px solid #000" : id === "doki" ? "1.25px solid #f7a6d0" : `1px solid ${s.rule}`,
+          }}
+        />
+        <span className="block h-2.5 w-[72%]" style={{ background: s.signal, opacity: 0.9, borderRadius: radius }} />
+        <span
+          className="block h-2.5 w-[86%]"
+          style={{
+            background: cardBg,
+            borderRadius: radius,
+            border: id === "omori" ? "1.25px solid #000" : id === "doki" ? "1.25px solid #f7a6d0" : `1px solid ${s.rule}`,
+          }}
+        />
       </span>
     </span>
   );
@@ -168,32 +220,49 @@ function PreviewOrnament({ id }: { id: ThemeId }) {
     );
   }
   if (id === "doki") {
+    const dots: [number, number][] = [];
+    for (let row = 0; row < 5; row++) {
+      for (let col = 0; col < 8; col++) {
+        dots.push([col * 22 + (row % 2 ? 11 : 0), 18 + row * 18]);
+      }
+    }
     return (
-      <svg className="absolute inset-0 size-full" viewBox="0 0 160 90">
-        {[
-          [18, 78, 7, "#ff8cc6"],
-          [140, 74, 9, "#ff5fa2"],
-          [126, 16, 5, "#ffb3d9"],
-          [70, 82, 5, "#f9a8d4"],
-        ].map(([x, y, s, c]) => (
-          <path
-            key={`${x}-${y}`}
-            transform={`translate(${x} ${y}) scale(${Number(s) / 10})`}
-            d="M0 3C0 0-5-1-5 3c0 3 5 5 5 7 0-2 5-4 5-7 0-4-5-3-5 0Z"
-            fill={String(c)}
-            fillOpacity="0.6"
-          />
-        ))}
-      </svg>
+      <>
+        <svg className="absolute inset-0 size-full" viewBox="0 0 160 90">
+          {/* Bolinhas rosas diagonais clássicas do menu do DDLC. */}
+          {dots.map(([cx, cy], i) => (
+            <circle key={i} cx={cx} cy={cy} r="5.5" fill={i % 2 === 0 ? "#ffe6f3" : "#ffdced"} />
+          ))}
+        </svg>
+        {/* Os chibis + Monika em destaque na prévia do Clube de Literatura. */}
+        <img src={DDLC_ART.chibis[0]} alt="" className="pointer-events-none absolute bottom-0 left-[5%] h-[32%] w-auto object-contain" />
+        <img src={DDLC_ART.chibis[1]} alt="" className="pointer-events-none absolute bottom-0 left-[22%] h-[32%] w-auto object-contain" />
+        <img src={DDLC_ART.chibis[2]} alt="" className="pointer-events-none absolute bottom-0 left-[39%] h-[32%] w-auto object-contain" />
+        <img src={DDLC_ART.monika} alt="" className="pointer-events-none absolute right-0 bottom-0 z-10 h-[66%] w-auto object-contain" />
+      </>
     );
   }
   if (id === "omori") {
     return (
-      <svg className="absolute inset-0 size-full" viewBox="0 0 160 90" fill="none" strokeLinecap="round" strokeLinejoin="round">
-        <path d="M140 70l2.5 5 5.5.6-4 3.8 1 5.4-5-2.6-5 2.6 1-5.4-4-3.8 5.5-.6Z" stroke="#000" strokeWidth="1" />
-        <path d="M14 78c4-3 8 3 12 0s8 3 12 0" stroke="#b9a6ff" strokeWidth="1.6" />
-        <circle cx="76" cy="80" r="4.5" stroke="#ffb3d6" strokeWidth="1.4" />
-      </svg>
+      <>
+        <svg className="absolute inset-0 size-full" viewBox="0 0 160 90" fill="none" strokeLinecap="round" strokeLinejoin="round">
+          {/* A lâmpada negra pendurada no Espaço Branco. */}
+          <line x1="146" y1="12" x2="146" y2="30" stroke="#000000" strokeWidth="1.2" />
+          <rect x="143.5" y="30" width="5" height="3" fill="#000000" />
+          <path d="M143.5 33c-2.3 1.7-3.6 4.2-3.2 7.1.4 3.2 2.6 5.2 5.7 5.2s5.3-2 5.7-5.2c.4-2.9-.9-5.4-3.2-7.1Z" fill="#000000" />
+          <path d="M144.3 38l1.6 3 1.7-2.6-1 3.4 2 .7-2.4.5" stroke="#ffffff" strokeWidth="0.9" />
+          {/* Sutil Mão Vermelha na margem inferior esquerda. */}
+          <path
+            d="M3 90l1.5-5.5 2 3.2 1-5 1.8 4 1.4-4.2 1.2 4.5 1.8-2.6-.4 5.6Z"
+            fill="#cc1420"
+            fillOpacity="0.88"
+          />
+        </svg>
+        {/* Aubrey, Basil e Omori no cobertor do Espaço Branco na prévia. */}
+        <img src={OMORI_ART.aubrey} alt="" className="pointer-events-none absolute bottom-0 left-[12%] h-[31%] w-auto object-contain" />
+        <img src={OMORI_ART.basil} alt="" className="pointer-events-none absolute bottom-0 left-[27%] h-[30%] w-auto object-contain" />
+        <img src={OMORI_ART.whitespace} alt="" className="pointer-events-none absolute right-[2%] bottom-[1%] z-10 h-[40%] w-auto object-contain" />
+      </>
     );
   }
   if (id === "shadow") {
