@@ -2,7 +2,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { AccessToken } from "livekit-server-sdk";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { vi, afterAll, beforeAll, describe, expect, it } from "vitest";
 import { GET as listChat, POST as appendChat } from "@/app/api/rooms/[id]/chat/route";
 import { DELETE as deleteChat } from "@/app/api/rooms/[id]/chat/[messageId]/route";
 import { POST as uploadChatFile } from "@/app/api/rooms/[id]/chat/files/route";
@@ -166,10 +166,15 @@ describe("API do chat e dos áudios", () => {
     expect((await ok.json()).sound).toMatchObject({ id: "Grito alto.mp3", name: "Grito alto", size: 3 });
     expect(await names()).toEqual(["Buzina.mp3", "Grito alto.mp3"]);
 
+    // Sem senha configurada no servidor, ninguém apaga.
+    vi.stubEnv("SOUNDS_DELETE_PASSWORD", "");
+    expect((await del("Buzina.mp3", { password: "" })).status).toBe(503);
+    vi.stubEnv("SOUNDS_DELETE_PASSWORD", "senha-de-teste");
     expect((await del("Buzina.mp3", {})).status).toBe(403);
     expect((await del("Buzina.mp3", { password: "errada" })).status).toBe(403);
-    expect((await del("Buzina.mp3", { password: "123riique123" })).status).toBe(204);
-    expect((await del("Buzina.mp3", { password: "123riique123" })).status).toBe(404);
+    expect((await del("Buzina.mp3", { password: "senha-de-teste" })).status).toBe(204);
+    expect((await del("Buzina.mp3", { password: "senha-de-teste" })).status).toBe(404);
+    vi.unstubAllEnvs();
     expect(await names()).toEqual(["Grito alto.mp3"]);
   });
 });

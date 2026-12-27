@@ -2,6 +2,8 @@
  * Números da captura e do palco, iguais aos do site. Puros, para teste.
  */
 
+import type { MobileAudioDevice } from "./ipc";
+
 export type ScreenResolution = "720p" | "1080p" | "1440p";
 
 /**
@@ -17,6 +19,16 @@ export const SCREEN_BITRATE: Record<ScreenResolution, number> = {
 
 /** Teto da câmera (camada de 720p). */
 export const CAMERA_BITRATE = 2_500_000;
+
+/**
+ * A câmera do celular e do tablet: metade dos pixels e menos quadros que no PC.
+ * O codificador costuma ser a CPU, a mesma que decodifica o vídeo dos outros.
+ */
+export const MOBILE_CAMERA = { width: 960, height: 540, frameRate: 24 } as const;
+export const MOBILE_CAMERA_BITRATE = 1_400_000;
+
+/** Quadros por segundo que o celular pede de cada vídeo: a tela a 60 dobraria o trabalho dele. */
+export const MOBILE_VIEW_FPS = 30;
 
 export function screenBitrate(resolution: ScreenResolution, fps: number): number {
   const factor = fps >= 60 ? 1.5 : 1;
@@ -130,6 +142,35 @@ export function nextAudioOutput(
   if (!wanted || wanted === "default") return null;
   if (available.includes(wanted)) return current === wanted ? null : "wanted";
   return current === wanted ? "default" : null;
+}
+
+/**
+ * No Android o microfone escolhido leva a saída junto, e os nomes da lista são
+ * fixos do WebView ("Speakerphone", "Bluetooth headset"...). Nome desconhecido
+ * vale como automático.
+ */
+export function mobileAudioDevice(label: string | undefined): MobileAudioDevice {
+  const kinds = ["bluetooth", "wired", "usb", "earpiece", "speaker"] as const;
+  const name = label?.toLowerCase() ?? "";
+  return kinds.find((kind) => name.includes(kind)) ?? "";
+}
+
+const MOBILE_AUDIO_NAMES: Record<Exclude<MobileAudioDevice, "">, string> = {
+  bluetooth: "Fone Bluetooth",
+  wired: "Fone com fio",
+  usb: "Áudio USB",
+  speaker: "Alto-falante",
+  earpiece: "Fone de ouvido do aparelho",
+};
+
+/** Os microfones do Android com nome em português, sem o "default" que repete o padrão do sistema. */
+export function mobileAudioInputs(devices: readonly MediaDeviceInfo[]): { deviceId: string; label: string }[] {
+  return devices
+    .filter((d) => d.deviceId !== "default")
+    .map(({ deviceId, label }) => {
+      const kind = mobileAudioDevice(label);
+      return { deviceId, label: kind ? MOBILE_AUDIO_NAMES[kind] : label };
+    });
 }
 
 const BOOL_KEYS = ["audioEnabled", "videoEnabled", "echoCancellation", "noiseSuppression", "autoGainControl"] as const;

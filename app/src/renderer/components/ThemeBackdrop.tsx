@@ -9,18 +9,20 @@ import { isWindowVisible, onWindowVisible } from "@/lib/windowVisible";
  * clique). Leve de propósito: 30 quadros por segundo no máximo, pausa com a
  * janela escondida, e um quadro parado quando o Windows pede menos movimento.
  * O app transmite tela a 60 FPS; o enfeite nunca pode competir com isso.
+ * `calm`: na chamada do celular o fundo também fica parado, porque lá a mesma
+ * placa de vídeo já desenha e decodifica todos os vídeos.
  */
-export function ThemeBackdrop() {
+export function ThemeBackdrop({ calm = false }: { calm?: boolean }) {
   const { active, fx } = useThemeState();
   const effect = THEMES[active].effect;
   if (!fx || effect === "none") return null;
-  return createPortal(<BackdropCanvas key={effect} effect={effect} />, document.body);
+  return createPortal(<BackdropCanvas key={effect} effect={effect} calm={calm} />, document.body);
 }
 
 type Size = { w: number; h: number };
 type Draw = (ctx: CanvasRenderingContext2D, size: Size, t: number, dt: number) => void;
 
-function BackdropCanvas({ effect }: { effect: Exclude<ThemeEffect, "none"> }) {
+function BackdropCanvas({ effect, calm }: { effect: Exclude<ThemeEffect, "none">; calm: boolean }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const [ready, setReady] = useState(false);
 
@@ -32,9 +34,9 @@ function BackdropCanvas({ effect }: { effect: Exclude<ThemeEffect, "none"> }) {
     const make = FACTORIES[effect];
     let draw: Draw = make(size);
 
-    const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const drawStill = () => {
-      // Alguns passos para o desenho "assentar", e para.
+    const still = calm || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    // Alguns passos para o desenho "assentar", e para.
+    const settle = () => {
       for (let i = 0; i < 90; i++) draw(ctx, size, i / 30, 1 / 30);
     };
 
@@ -46,7 +48,8 @@ function BackdropCanvas({ effect }: { effect: Exclude<ThemeEffect, "none"> }) {
       canvas.height = Math.round(size.h * dpr);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       draw = make(size);
-      if (still) drawStill();
+      // Mudar o tamanho apaga o canvas, e parado ninguém o redesenharia.
+      if (still) settle();
     };
     resize();
 
@@ -75,13 +78,21 @@ function BackdropCanvas({ effect }: { effect: Exclude<ThemeEffect, "none"> }) {
     run();
     const offVisible = onWindowVisible(run);
     setReady(true);
-    window.addEventListener("resize", resize);
+    // Parado, espera o tamanho assentar: o teclado do tablet muda a janela em vários passos.
+    let settling: ReturnType<typeof setTimeout> | undefined;
+    const onResize = () => {
+      if (!still) return resize();
+      clearTimeout(settling);
+      settling = setTimeout(resize, 300);
+    };
+    window.addEventListener("resize", onResize);
     return () => {
       cancelAnimationFrame(raf);
       offVisible();
-      window.removeEventListener("resize", resize);
+      clearTimeout(settling);
+      window.removeEventListener("resize", onResize);
     };
-  }, [effect]);
+  }, [effect, calm]);
 
   return <canvas ref={ref} aria-hidden className="theme-backdrop" data-ready={ready} />;
 }

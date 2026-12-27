@@ -40,10 +40,14 @@ import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useSta
 import type { AudioCapabilities, CaptureSource, SystemAudioMode } from "@shared/ipc";
 import {
   CAMERA_BITRATE,
+  MOBILE_CAMERA,
+  MOBILE_CAMERA_BITRATE,
+  MOBILE_VIEW_FPS,
   DEFAULT_MEDIA_PREFS,
   RESOLUTION,
   SCREEN_BITRATE,
   SCREEN_LOW_LAYER,
+  mobileAudioDevice,
   nextAudioOutput,
   screenBitrate,
   type MediaPrefs,
@@ -297,13 +301,15 @@ export function ConferenceRoom({
           webAudioMix: true,
           stopLocalTrackOnUnpublish: true,
           ...(mediaPrefs.audioOutputId ? { audioOutput: { deviceId: mediaPrefs.audioOutputId } } : {}),
-          videoCaptureDefaults: { resolution: VideoPresets.h720.resolution },
+          videoCaptureDefaults: { resolution: MOBILE ? MOBILE_CAMERA : VideoPresets.h720.resolution },
           publishDefaults: {
-            videoEncoding: { maxBitrate: CAMERA_BITRATE, maxFramerate: 30, priority: "high" },
+            videoEncoding: MOBILE
+              ? { maxBitrate: MOBILE_CAMERA_BITRATE, maxFramerate: MOBILE_CAMERA.frameRate, priority: "high" }
+              : { maxBitrate: CAMERA_BITRATE, maxFramerate: 30, priority: "high" },
             // Camadas da câmera em 720p e 360p: com a rede apertada, quem
             // assiste desce um degrau em vez de ficar sem quadro. Duas camadas
             // (e não três) mantêm leve o encode ao ligar a câmera.
-            videoSimulcastLayers: [VideoPresets.h360],
+            videoSimulcastLayers: [MOBILE ? VideoPresets.h216 : VideoPresets.h360],
             screenShareEncoding: {
               maxBitrate: SCREEN_BITRATE["1080p"],
               maxFramerate: 30,
@@ -538,6 +544,7 @@ export function ConferenceStage({
           ?.getTrackPublication(key.slice(cut + 1) as Track.Source);
         if (publication instanceof RemoteTrackPublication) {
           publication.setEnabled(want !== "off");
+          if (MOBILE) publication.setVideoFPS(MOBILE_VIEW_FPS);
           if (want !== "off") publication.setVideoQuality(want === "high" ? VideoQuality.HIGH : VideoQuality.LOW);
         }
       }),
@@ -609,6 +616,10 @@ export function ConferenceStage({
       room.off(RoomEvent.Connected, sync).off(RoomEvent.MediaDevicesChanged, sync);
     };
   }, [room, syncAudioOutput]);
+
+  // No Android o som sai pelo par do microfone escolhido, e quem cuida disso é o app.
+  const pickedAudio = mobileAudioDevice(devices.audioInputs.find((d) => d.deviceId === settings.audioInputId)?.label);
+  useEffect(() => window.myscreen.mobile?.setAudioDevice(pickedAudio), [pickedAudio]);
 
   /* --- Som do PC (módulo nativo) ---------------------------------------- */
   const systemAudioRef = useRef<SystemAudioHandle | null>(null);
@@ -3140,7 +3151,8 @@ function Tile({
     const el = ref.current;
     if (variant !== "grid" || !el) return;
     const observer = new ResizeObserver(([entry]) => {
-      const px = entry.contentRect.width * (window.devicePixelRatio || 1);
+      // No celular os pixels são minúsculos: contá-los pediria a alta para qualquer miniatura.
+      const px = entry.contentRect.width * (MOBILE ? 1 : window.devicePixelRatio || 1);
       setGridWant((before) => wantForWidth(px, before));
     });
     observer.observe(el);

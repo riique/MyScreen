@@ -7,10 +7,12 @@ beforeEach(() => {
 });
 afterEach(() => {
   vi.useRealTimers();
+  vi.unstubAllEnvs();
 });
 
-function req(ip: string) {
-  return new Request("http://x/api", { headers: { "x-forwarded-for": `${ip}, 10.0.0.9` } });
+/** O proxy confiável acrescenta o IP real por último; antes dele vem o que o cliente quiser. */
+function req(ip: string, spoofed = "9.9.9.9") {
+  return new Request("http://x/api", { headers: { "x-forwarded-for": `${spoofed}, ${ip}` } });
 }
 
 describe("rateLimit — janela fixa", () => {
@@ -57,17 +59,21 @@ describe("enforceRateLimit", () => {
     expect(() => enforceRateLimit(req("3.3.3.3"), "register", 2, 60_000)).not.toThrow();
   });
 
-  it("usa o PRIMEIRO X-Forwarded-For, nao o header cru", () => {
-    // Atras do Caddy o header vem preenchido; sem confianca no proxy ele e so
-    // palpite, entao o primeiro hop e o que separa os clientes.
-    for (let i = 0; i < 2; i++) {
-      enforceRateLimit(req("4.4.4.4"), "verifica", 2, 60_000);
-    }
-    expect(() => enforceRateLimit(req("4.4.4.4"), "verifica", 2, 60_000)).toThrow(HttpError);
-    // Mesmo IP real, spoofado no segundo hop: continua bloqueado.
-    expect(() =>
-      enforceRateLimit(req("4.4.4.4"), "verifica", 2, 60_000)
-    ).toThrow(HttpError);
+  it("usa o ULTIMO X-Forwarded-For: trocar o primeiro nao fura o limite", () => {
+    enforceRateLimit(req("4.4.4.4", "1.0.0.1"), "verifica", 2, 60_000);
+    enforceRateLimit(req("4.4.4.4", "1.0.0.2"), "verifica", 2, 60_000);
+    expect(() => enforceRateLimit(req("4.4.4.4", "1.0.0.3"), "verifica", 2, 60_000)).toThrow(HttpError);
+  });
+
+  it("atras do Cloudflare, separa pelo CF-Connecting-IP", () => {
+    // Em producao o cloudflared chega no Caddy por loopback: sem isto, todo
+    // mundo dividiria o mesmo limite.
+    vi.stubEnv("TRUST_PROXY", "cloudflare");
+    const cf = (ip: string) =>
+      new Request("http://x/api", { headers: { "cf-connecting-ip": ip, "x-forwarded-for": "127.0.0.1" } });
+    enforceRateLimit(cf("6.6.6.6"), "cf", 1, 60_000);
+    expect(() => enforceRateLimit(cf("6.6.6.6"), "cf", 1, 60_000)).toThrow(HttpError);
+    expect(() => enforceRateLimit(cf("7.7.7.7"), "cf", 1, 60_000)).not.toThrow();
   });
 
   it("lanca 429 com mensagem, nao um erro generico", () => {
