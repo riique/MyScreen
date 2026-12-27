@@ -21,9 +21,10 @@ type Native = {
 };
 
 type Command =
-  | { type: "probe"; nativePath: string }
+  | { type: "probe"; reqId: number; nativePath: string }
   | {
       type: "start";
+      reqId: number;
       mode: "exclude" | "include";
       pids: number[];
       hwnd: string | null;
@@ -70,11 +71,12 @@ function stop(): void {
 function start(cmd: Extract<Command, { type: "start" }>, newPort: MessagePortMain | undefined): void {
   stop();
   if (!native) {
-    parent.postMessage({ type: "start-error", message: nativeError ?? "módulo nativo não carregado" });
+    newPort?.close();
+    parent.postMessage({ type: "start-error", reqId: cmd.reqId, message: nativeError ?? "módulo nativo não carregado" });
     return;
   }
   if (!newPort) {
-    parent.postMessage({ type: "start-error", message: "porta de áudio ausente" });
+    parent.postMessage({ type: "start-error", reqId: cmd.reqId, message: "porta de áudio ausente" });
     return;
   }
   let pids = cmd.pids;
@@ -82,7 +84,7 @@ function start(cmd: Extract<Command, { type: "start" }>, newPort: MessagePortMai
     const pid = cmd.hwnd ? native.pidFromHwnd(Number(cmd.hwnd)) : 0;
     if (!pid) {
       newPort.close();
-      parent.postMessage({ type: "start-error", message: "A janela escolhida não existe mais." });
+      parent.postMessage({ type: "start-error", reqId: cmd.reqId, message: "A janela escolhida não existe mais." });
       return;
     }
     pids = [pid];
@@ -94,22 +96,26 @@ function start(cmd: Extract<Command, { type: "start" }>, newPort: MessagePortMai
     capture = new native.SystemAudioCapture(
       { mode: cmd.mode, pids, excludeNames: cmd.excludeNames, normalize: cmd.normalize, gainPct: cmd.gainPct },
       (pcm) => {
-        // Pausado: nada sai; o worklet do renderer toca silêncio sozinho.
-        if (paused) return;
+        // Pausado ou já substituído por outra captura: nada sai; o worklet toca silêncio sozinho.
+        if (paused || port !== out) return;
         out.postMessage(pcm.buffer.slice(pcm.byteOffset, pcm.byteOffset + pcm.byteLength));
       },
       (message) => parent.postMessage({ type: "error", message }),
     );
   } catch (error) {
     stop();
-    parent.postMessage({ type: "start-error", message: error instanceof Error ? error.message : String(error) });
+    parent.postMessage({
+      type: "start-error",
+      reqId: cmd.reqId,
+      message: error instanceof Error ? error.message : String(error),
+    });
     return;
   }
   levelTimer = setInterval(() => {
     if (!capture) return;
     parent.postMessage({ type: "level", level: paused ? 0 : capture.level(), agcDb: capture.agcDb() });
   }, 100);
-  parent.postMessage({ type: "started" });
+  parent.postMessage({ type: "started", reqId: cmd.reqId });
 }
 
 parent.on("message", (event) => {
@@ -117,7 +123,7 @@ parent.on("message", (event) => {
   switch (cmd.type) {
     case "probe":
       loadNative(cmd.nativePath);
-      parent.postMessage({ type: "probe", ok: native !== null, error: nativeError });
+      parent.postMessage({ type: "probe", reqId: cmd.reqId, ok: native !== null, error: nativeError });
       break;
     case "start":
       start(cmd, event.ports[0]);

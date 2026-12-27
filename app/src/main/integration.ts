@@ -92,13 +92,13 @@ export function createTray(): void {
 
 let hinted = false;
 
-/** Na primeira vez que o X esconde a janela, avisa onde o app foi parar. */
+/** Na primeira vez que o X esconde a janela (só numa chamada), avisa onde o app foi parar. */
 export function hintTray(): void {
   if (hinted || !tray) return;
   hinted = true;
   tray.displayBalloon({
-    title: "O MyScreen continua aberto",
-    content: "Ele fica nos ícones ocultos da barra de tarefas. Para sair, clique com o botão direito no ícone e escolha “Sair do MyScreen”.",
+    title: "Você continua na chamada",
+    content: "O MyScreen fica nos ícones ocultos da barra de tarefas. Para sair, clique com o botão direito no ícone e escolha “Sair do MyScreen”.",
     iconType: "info",
   });
 }

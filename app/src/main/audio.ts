@@ -15,9 +15,9 @@ const DISCORD = ["discord.exe", "discordptb.exe", "discordcanary.exe", "discords
 const MIN_WINDOWS_BUILD = 19041;
 
 type WorkerMessage =
-  | { type: "probe"; ok: boolean; error: string | null }
-  | { type: "started" }
-  | { type: "start-error"; message: string }
+  | { type: "probe"; reqId: number; ok: boolean; error: string | null }
+  | { type: "started"; reqId: number }
+  | { type: "start-error"; reqId: number; message: string }
   | { type: "error"; message: string }
   | { type: "level"; level: number; agcDb: number };
 
@@ -26,8 +26,10 @@ let probe: Promise<AudioCapabilities> | null = null;
 let owner: WebContents | null = null;
 let active = false;
 let paused = false;
+let nextReqId = 0;
+let startGen = 0;
 let options: SystemAudioOptions = { normalize: true, gainPct: 100 };
-const pending = new Set<(msg: WorkerMessage) => void>();
+const pending = new Set<(msg: WorkerMessage | null) => void>();
 const levelListeners = new Set<(level: AudioLevel) => void>();
 /** Janelas que já têm o "destroyed" ligado (um listener por janela, não por captura). */
 const watched = new WeakSet<WebContents>();
@@ -66,16 +68,19 @@ function ensureChild(): UtilityProcess {
   });
   proc.on("exit", (code) => {
     console.warn("Processo de áudio saiu com código", code);
-    child = null;
+    if (child === proc) child = null;
     probe = null;
+    for (const fn of [...pending]) fn(null);
+    pending.clear();
     lost("O áudio do sistema parou. A tela continua no ar, sem o som do PC.");
   });
   child = proc;
   return proc;
 }
 
-function waitFor<T extends WorkerMessage["type"]>(
+function waitFor<T extends "probe" | "started" | "start-error">(
   types: T[],
+  reqId: number,
   timeoutMs: number,
 ): Promise<Extract<WorkerMessage, { type: T }> | null> {
   return new Promise((resolve) => {
@@ -83,8 +88,14 @@ function waitFor<T extends WorkerMessage["type"]>(
       pending.delete(fn);
       resolve(null);
     }, timeoutMs);
-    const fn = (msg: WorkerMessage) => {
-      if ((types as string[]).includes(msg.type)) {
+    const fn = (msg: WorkerMessage | null) => {
+      if (msg === null) {
+        clearTimeout(timer);
+        pending.delete(fn);
+        resolve(null);
+        return;
+      }
+      if ((types as string[]).includes(msg.type) && "reqId" in msg && msg.reqId === reqId) {
         clearTimeout(timer);
         pending.delete(fn);
         resolve(msg as Extract<WorkerMessage, { type: T }>);
@@ -104,8 +115,9 @@ export function audioCapabilities(): Promise<AudioCapabilities> {
     const file = nativeModulePath();
     if (!existsSync(file)) return { native: false, reason: "O módulo de som nativo não foi encontrado nesta instalação." };
     const proc = ensureChild();
-    const reply = waitFor(["probe"], 8000);
-    proc.postMessage({ type: "probe", nativePath: file });
+    const reqId = ++nextReqId;
+    const reply = waitFor(["probe"], reqId, 8000);
+    proc.postMessage({ type: "probe", reqId, nativePath: file });
     const msg = await reply;
     if (!msg) {
       // PC ocupado na abertura não pode deixar o som indisponível até reiniciar: a próxima pergunta tenta de novo.
@@ -144,28 +156,42 @@ export async function startAudio(
     cmd = { mode: "exclude", pids: [process.pid], hwnd: null, excludeNames: mode.alsoExcludeDiscord ? DISCORD : [] };
   }
 
+  const reqId = ++nextReqId;
+  startGen = reqId;
   const { port1, port2 } = new MessageChannelMain();
-  const reply = waitFor(["started", "start-error"], 8000);
-  proc.postMessage({ type: "start", ...cmd, normalize: opts.normalize, gainPct: opts.gainPct }, [port1]);
-  const msg = await reply;
-  if (!msg || msg.type === "start-error") {
-    port2.close();
-    return fail(msg?.type === "start-error" ? msg.message : "O processo de som não respondeu.");
+  let transferred = false;
+  try {
+    const reply = waitFor(["started", "start-error"], reqId, 8000);
+    proc.postMessage({ type: "start", reqId, ...cmd, normalize: opts.normalize, gainPct: opts.gainPct }, [port1]);
+    const msg = await reply;
+    if (reqId !== startGen) {
+      return fail("captura substituída");
+    }
+    if (!msg) {
+      stopAudio();
+      return fail("O processo de som não respondeu.");
+    }
+    if (msg.type === "start-error") {
+      return fail(msg.message);
+    }
+    if (sender.isDestroyed()) {
+      stopAudio();
+      return fail("janela fechada");
+    }
+    owner = sender;
+    active = true;
+    if (!watched.has(sender)) {
+      watched.add(sender);
+      sender.once("destroyed", () => {
+        if (owner === sender) stopAudio();
+      });
+    }
+    sender.postMessage("audio:port", id, [port2]);
+    transferred = true;
+    return { ok: true, data: null };
+  } finally {
+    if (!transferred) port2.close();
   }
-  if (sender.isDestroyed()) {
-    stopAudio();
-    return fail("janela fechada");
-  }
-  owner = sender;
-  active = true;
-  if (!watched.has(sender)) {
-    watched.add(sender);
-    sender.once("destroyed", () => {
-      if (owner === sender) stopAudio();
-    });
-  }
-  sender.postMessage("audio:port", id, [port2]);
-  return { ok: true, data: null };
 }
 
 export function updateAudio(patch: Partial<SystemAudioOptions> & { paused?: boolean }): void {
@@ -176,6 +202,7 @@ export function updateAudio(patch: Partial<SystemAudioOptions> & { paused?: bool
 }
 
 export function stopAudio(): void {
+  startGen = ++nextReqId;
   active = false;
   paused = false;
   owner = null;

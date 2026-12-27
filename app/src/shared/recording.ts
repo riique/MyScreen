@@ -37,7 +37,8 @@ export function formatElapsed(ms: number): string {
 export function safeFileName(name: string): string {
   const base = name.split(/[\\/]/).pop() ?? "";
   const dot = base.lastIndexOf(".");
-  const ext = dot > 0 && base.length - dot <= 16 ? base.slice(dot).replace(/[^\w.]/g, "") : "";
+  const rawExt = dot > 0 && base.length - dot <= 16 ? base.slice(dot).replace(/[^\w.]/g, "") : "";
+  const ext = rawExt.length > 1 ? rawExt : "";
   const stem = safeFileLabel(dot > 0 && ext ? base.slice(0, dot) : base);
-  return /^(con|prn|aux|nul|com\d|lpt\d)$/i.test(stem) ? `_${stem}${ext}` : `${stem}${ext}`;
+  return /^(con|prn|aux|nul|conin\$|conout\$|com\d|lpt\d)$/i.test(stem) ? `_${stem}${ext}` : `${stem}${ext}`;
 }

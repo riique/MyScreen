@@ -28,7 +28,10 @@ const RECONCILE_MS = 1500;
 
 type SinkContext = AudioContext & { sinkId?: string; setSinkId?: (id: string) => Promise<void> };
 
+const IDLE_SUSPEND_MS = 2000;
+
 let sharedCtx: SinkContext | null = null;
+let idleTimer: ReturnType<typeof setTimeout> | null = null;
 // Fora do hook: se a sala remontar, o mesmo som não toca duas vezes seguidas.
 const lastPlayed: Record<CallCue, number> = { join: 0, leave: 0 };
 
@@ -79,9 +82,14 @@ function tone(ctx: AudioContext, out: AudioNode, freq: number, start: number, le
 export async function playCallCue(cue: CallCue, sinkId?: string): Promise<void> {
   const ctx = audioContext();
   if (!ctx) return;
+  if (idleTimer !== null) {
+    clearTimeout(idleTimer);
+    idleTimer = null;
+  }
   try {
-    if (ctx.setSinkId && sinkId && sinkId !== "default" && ctx.sinkId !== sinkId) {
-      await ctx.setSinkId(sinkId).catch(() => {});
+    const targetSink = !sinkId || sinkId === "default" ? "" : sinkId;
+    if (ctx.setSinkId && (ctx.sinkId ?? "") !== targetSink) {
+      await ctx.setSinkId(targetSink).catch(() => {});
     }
     if (ctx.state === "suspended") await ctx.resume();
     if (ctx.state !== "running") return;
@@ -97,6 +105,10 @@ export async function playCallCue(cue: CallCue, sinkId?: string): Promise<void> 
   tone(ctx, master, first, t0, 0.22);
   tone(ctx, master, second, t0 + 0.11, 0.32);
   setTimeout(() => master.disconnect(), 700);
+  idleTimer = setTimeout(() => {
+    idleTimer = null;
+    if (sharedCtx?.state === "running") void sharedCtx.suspend().catch(() => {});
+  }, IDLE_SUSPEND_MS);
 }
 
 function counts(participant: RemoteParticipant): boolean {

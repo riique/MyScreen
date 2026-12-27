@@ -7,13 +7,76 @@ use windows::Win32::{
         Dxgi::{Common::*, *},
     },
 };
-use windows_sys::Win32::Foundation::RECT;
+use windows_sys::Win32::{
+    Foundation::{HWND, RECT},
+    Graphics::{
+        Dwm::{DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS},
+        Gdi::{MonitorFromWindow, MONITOR_DEFAULTTONEAREST},
+    },
+};
+
+struct FrameGuard {
+    source: IDXGIOutputDuplication,
+    active: bool,
+}
+
+impl FrameGuard {
+    fn new(source: IDXGIOutputDuplication) -> Self {
+        Self {
+            source,
+            active: true,
+        }
+    }
+
+    fn release(mut self) -> Result<()> {
+        self.active = false;
+        unsafe { self.source.ReleaseFrame() }
+    }
+}
+
+impl Drop for FrameGuard {
+    fn drop(&mut self) {
+        if self.active {
+            let _ = unsafe { self.source.ReleaseFrame() };
+        }
+    }
+}
+
+struct MapGuard<'a> {
+    context: &'a ID3D11DeviceContext,
+    staging: &'a ID3D11Texture2D,
+}
+
+impl Drop for MapGuard<'_> {
+    fn drop(&mut self) {
+        unsafe { self.context.Unmap(self.staging, 0) };
+    }
+}
+
+pub fn window_bounds(window: HWND, fallback: RECT) -> RECT {
+    unsafe {
+        let mut dwm: RECT = std::mem::zeroed();
+        if DwmGetWindowAttribute(
+            window,
+            DWMWA_EXTENDED_FRAME_BOUNDS as u32,
+            (&mut dwm as *mut RECT).cast(),
+            size_of::<RECT>() as u32,
+        ) == 0
+            && dwm.right > dwm.left
+            && dwm.bottom > dwm.top
+        {
+            return dwm;
+        }
+    }
+    fallback
+}
 
 pub struct Capture {
     source: IDXGIOutputDuplication,
     context: ID3D11DeviceContext,
     staging: ID3D11Texture2D,
     crop: D3D11_BOX,
+    rect: RECT,
     rotation: DXGI_MODE_ROTATION,
     width: u16,
     height: u16,
@@ -21,8 +84,14 @@ pub struct Capture {
 }
 
 impl Capture {
-    pub fn new(rect: RECT) -> Result<Self> {
+    pub fn rect(&self) -> RECT {
+        self.rect
+    }
+
+    pub fn new(window: HWND, rect: RECT) -> Result<Self> {
         unsafe {
+            let rect = window_bounds(window, rect);
+            let target_monitor = MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST);
             let factory = CreateDXGIFactory1::<IDXGIFactory1>()?;
             for index in 0.. {
                 let Ok(adapter) = factory.EnumAdapters1(index) else {
@@ -32,14 +101,23 @@ impl Capture {
                     let Ok(output) = adapter.EnumOutputs(index) else {
                         break;
                     };
-                    let info = output.GetDesc()?;
+                    let Ok(info) = output.GetDesc() else {
+                        continue;
+                    };
+                    if !info.AttachedToDesktop.as_bool() {
+                        continue;
+                    }
+                    if !target_monitor.is_null() && info.Monitor.0 != target_monitor {
+                        continue;
+                    }
                     let bounds = info.DesktopCoordinates;
-                    if !info.AttachedToDesktop.as_bool()
-                        || rect.left < bounds.left
-                        || rect.right > bounds.right
-                        || rect.top < bounds.top
-                        || rect.bottom > bounds.bottom
-                    {
+                    let clipped = RECT {
+                        left: rect.left.max(bounds.left),
+                        top: rect.top.max(bounds.top),
+                        right: rect.right.min(bounds.right),
+                        bottom: rect.bottom.min(bounds.bottom),
+                    };
+                    if clipped.right <= clipped.left || clipped.bottom <= clipped.top {
                         continue;
                     }
                     let (mut device, mut context) = (None, None);
@@ -60,10 +138,10 @@ impl Capture {
                     let w = (bounds.right - bounds.left) as u32;
                     let h = (bounds.bottom - bounds.top) as u32;
                     let (l, t, r, b) = (
-                        (rect.left - bounds.left) as u32,
-                        (rect.top - bounds.top) as u32,
-                        (rect.right - bounds.left) as u32,
-                        (rect.bottom - bounds.top) as u32,
+                        (clipped.left - bounds.left) as u32,
+                        (clipped.top - bounds.top) as u32,
+                        (clipped.right - bounds.left) as u32,
+                        (clipped.bottom - bounds.top) as u32,
                     );
                     let (left, top, right, bottom) = match info.Rotation {
                         DXGI_MODE_ROTATION_ROTATE90 => (t, w - r, b, w - l),
@@ -104,6 +182,7 @@ impl Capture {
                         context,
                         staging,
                         crop,
+                        rect: clipped,
                         rotation: info.Rotation,
                         width,
                         height,
@@ -123,10 +202,14 @@ impl Capture {
                 Err(error) if error.code() == DXGI_ERROR_WAIT_TIMEOUT => return Ok(None),
                 result => result?,
             }
-            let converted = self.convert(image, info.ProtectedContentMaskedOut.as_bool());
-            let released = self.source.ReleaseFrame();
-            converted?;
-            released?;
+            let guard = FrameGuard::new(self.source.clone());
+            if info.LastPresentTime == 0 {
+                drop(image);
+                guard.release()?;
+                return Ok(None);
+            }
+            self.convert(image, info.ProtectedContentMaskedOut.as_bool())?;
+            guard.release()?;
             Ok(Some((self.width, self.height, &self.rgba)))
         }
     }
@@ -157,12 +240,25 @@ impl Capture {
         let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
         self.context
             .Map(&self.staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))?;
+        let _map_guard = MapGuard {
+            context: &self.context,
+            staging: &self.staging,
+        };
         let pitch = mapped.RowPitch as usize;
         let width = (self.crop.right - self.crop.left) as usize;
         let height = (self.crop.bottom - self.crop.top) as usize;
+        let min_pitch = width
+            .checked_mul(4)
+            .ok_or_else(|| Error::from_hresult(E_FAIL))?;
+        let total_bytes = pitch
+            .checked_mul(height)
+            .ok_or_else(|| Error::from_hresult(E_FAIL))?;
+        if mapped.pData.is_null() || width == 0 || height == 0 || pitch < min_pitch {
+            return Err(Error::from_hresult(E_FAIL));
+        }
         let target_width = self.width as usize;
         let target_height = self.height as usize;
-        let pixels = std::slice::from_raw_parts(mapped.pData.cast::<u8>(), pitch * height);
+        let pixels = std::slice::from_raw_parts(mapped.pData.cast::<u8>(), total_bytes);
         for (i, out) in self.rgba.chunks_exact_mut(4).enumerate() {
             let x = i % target_width;
             let y = i / target_width;
@@ -184,7 +280,6 @@ impl Capture {
             let offset = y * pitch + x * 4;
             out.copy_from_slice(&[pixels[offset + 2], pixels[offset + 1], pixels[offset], 255]);
         }
-        self.context.Unmap(&self.staging, 0);
         Ok(())
     }
 }

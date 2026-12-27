@@ -74,10 +74,15 @@ let proven: Promise<Format> | null = null;
  */
 function provenFormat(): Promise<Format> {
   proven ??= (async () => {
-    for (const candidate of ANDROID_CANDIDATES) {
-      if (MediaRecorder.isTypeSupported(candidate.type) && (await records(candidate.type))) return candidate;
+    try {
+      for (const candidate of ANDROID_CANDIDATES) {
+        if (MediaRecorder.isTypeSupported(candidate.type) && (await records(candidate.type))) return candidate;
+      }
+      throw new Error("este aparelho não grava vídeo por aqui");
+    } catch (err) {
+      proven = null;
+      throw err;
     }
-    throw new Error("este aparelho não grava vídeo por aqui");
   })();
   return proven;
 }
@@ -148,6 +153,7 @@ class SourceRecorder {
   /** Os pedaços vão em ordem: `arrayBuffer()` é assíncrono. */
   private writing: Promise<void> = Promise.resolve();
   private done: Promise<string | null> | null = null;
+  private failed = false;
 
   constructor(
     private readonly engine: RecordingEngine,
@@ -158,44 +164,94 @@ class SourceRecorder {
     private readonly audioMode: RecordAudio,
     onFailed: (message: string) => void,
   ) {
-    const first = liveTrack(engine.participant(target.identity), target.source);
+    const participant = engine.participant(target.identity);
+    const pub = participant?.getTrackPublication(target.source);
+    const first = liveTrack(participant, target.source);
     const settings = first?.getSettings();
     const fallback = target.source === Track.Source.ScreenShare ? { w: 1920, h: 1080 } : { w: 1280, h: 720 };
-    this.canvas.width = even(Math.min(3840, settings?.width ?? fallback.w));
-    this.canvas.height = even(Math.min(2160, settings?.height ?? fallback.h));
+    const pubW = pub?.dimensions?.width && pub.dimensions.width > 0 ? pub.dimensions.width : 0;
+    const pubH = pub?.dimensions?.height && pub.dimensions.height > 0 ? pub.dimensions.height : 0;
+    const setW = settings?.width && settings.width > 0 ? settings.width : 0;
+    const setH = settings?.height && settings.height > 0 ? settings.height : 0;
+    let w = fallback.w;
+    let h = fallback.h;
+    if (pubW >= 180 && pubH >= 180) {
+      w = pubW;
+      h = pubH;
+    } else if (target.source === Track.Source.ScreenShare) {
+      // Nunca trava tela compartilhada na camada leve (ex.: 640×360) enquanto a camada alta não chegou.
+      if (setW >= fallback.w || setH >= fallback.h) {
+        w = setW || fallback.w;
+        h = setH || fallback.h;
+      }
+    } else if (setW >= 180 && setH >= 180) {
+      w = setW;
+      h = setH;
+    }
+    const capScale = Math.min(1, 3840 / w, 2160 / h);
+    this.canvas.width = even(w * capScale);
+    this.canvas.height = even(h * capScale);
     this.ctx = this.canvas.getContext("2d", { alpha: false })!;
 
     this.video.muted = true;
     this.video.playsInline = true;
 
-    this.dest = engine.audioContext.createMediaStreamDestination();
-    this.syncAudio();
-    this.draw();
+    let dest: MediaStreamAudioDestinationNode | null = null;
+    let captureStream: MediaStream | null = null;
+    try {
+      dest = engine.audioContext.createMediaStreamDestination();
+      this.dest = dest;
+      this.syncAudio();
+      this.draw();
 
-    const stream = new MediaStream([
-      ...this.canvas.captureStream(FPS).getVideoTracks(),
-      ...this.dest.stream.getAudioTracks(),
-    ]);
-    this.recorder = new MediaRecorder(stream, {
-      ...(format.type ? { mimeType: format.type } : {}),
-      videoBitsPerSecond: target.source === Track.Source.ScreenShare ? VIDEO_BITRATE.screen : VIDEO_BITRATE.camera,
-      audioBitsPerSecond: 192_000,
-    });
-    this.recorder.ondataavailable = (event) => {
-      if (event.data.size === 0) return;
-      const blob = event.data;
-      this.writing = this.writing.then(async () => {
-        window.myscreen.recording.write(this.fileId, new Uint8Array(await blob.arrayBuffer()));
+      captureStream = this.canvas.captureStream(FPS);
+      const stream = new MediaStream([
+        ...captureStream.getVideoTracks(),
+        ...dest.stream.getAudioTracks(),
+      ]);
+      const failOnce = (message: string) => {
+        if (this.failed) return;
+        this.failed = true;
+        onFailed(message);
+      };
+      this.recorder = new MediaRecorder(stream, {
+        ...(format.type ? { mimeType: format.type } : {}),
+        videoBitsPerSecond: target.source === Track.Source.ScreenShare ? VIDEO_BITRATE.screen : VIDEO_BITRATE.camera,
+        audioBitsPerSecond: 192_000,
       });
-    };
-    this.recorder.onerror = (event) => {
-      const error = (event as Event & { error?: DOMException }).error;
-      onFailed(`A gravação de ${target.label} parou: ${error?.message ?? "erro do gravador"}.`);
-    };
-    this.recorder.start(CHUNK_MS);
+      this.recorder.ondataavailable = (event) => {
+        if (event.data.size === 0) return;
+        const blob = event.data;
+        this.writing = this.writing
+          .then(async () => {
+            window.myscreen.recording.write(this.fileId, new Uint8Array(await blob.arrayBuffer()));
+          })
+          .catch((err) => {
+            const detail = err instanceof Error ? err.message : String(err);
+            failOnce(`A gravação de ${target.label} parou: ${detail}.`);
+          });
+      };
+      this.recorder.onerror = (event) => {
+        const error = (event as Event & { error?: DOMException }).error;
+        failOnce(`A gravação de ${target.label} parou: ${error?.message ?? "erro do gravador"}.`);
+      };
+      this.recorder.start(CHUNK_MS);
 
-    this.drawTimer = setInterval(() => this.draw(), 1000 / FPS);
-    this.audioTimer = setInterval(() => this.syncAudio(), AUDIO_SYNC_MS);
+      this.drawTimer = setInterval(() => this.draw(), 1000 / FPS);
+      this.audioTimer = setInterval(() => this.syncAudio(), AUDIO_SYNC_MS);
+    } catch (error) {
+      if (dest) {
+        for (const track of this.connected) this.engine.releaseAudio(track, dest);
+        this.connected.clear();
+        for (const t of dest.stream.getTracks()) t.stop();
+      }
+      if (captureStream) {
+        for (const t of captureStream.getTracks()) t.stop();
+      }
+      this.video.srcObject = null;
+      void window.myscreen.recording.close(this.fileId).catch(() => {});
+      throw error;
+    }
   }
 
   /** O quadro de agora: o vídeo da fonte, ou um aviso enquanto ela não tem imagem. */
@@ -272,6 +328,8 @@ class SourceRecorder {
 
 export class RecordingEngine {
   private ctx: AudioContext | null = null;
+  private disposed = false;
+  private readonly starting = new Set<string>();
   private readonly audio = new Map<MediaStreamTrack, AudioSource>();
   private readonly active = new Map<string, SourceRecorder>();
   private readonly offFailed: () => void;
@@ -373,31 +431,64 @@ export class RecordingEngine {
   }
 
   /** Chamado direto do clique: é o gesto que destrava o AudioContext. */
-  async start(targets: RecordTarget[], mode: RecordAudio): Promise<void> {
-    void this.audioContext.resume();
-    let format: Format;
-    try {
-      format = MOBILE ? await provenFormat() : pickFormat();
-    } catch (error) {
-      return this.onError(`Não foi possível gravar: ${error instanceof Error ? error.message : String(error)}.`);
-    }
+  async start(targets: RecordTarget[], mode: RecordAudio): Promise<RecordTarget[]> {
+    if (this.disposed) return [];
+    const queued: { target: RecordTarget; key: string }[] = [];
     for (const target of targets) {
       const key = recordKey(target.identity, target.source);
-      if (this.active.has(key)) continue;
+      if (this.active.has(key) || this.starting.has(key)) continue;
+      this.starting.add(key);
+      queued.push({ target, key });
+    }
+    if (queued.length === 0) return [];
+
+    const started: RecordTarget[] = [];
+    void this.audioContext.resume();
+    try {
+      let format: Format;
       try {
-        const { id, file } = await window.myscreen.recording.open(target.label, format.ext);
-        const recorder = new SourceRecorder(this, target, id, file, format, mode, (message) => {
-          this.onError(message);
-          void this.stop(key);
-        });
-        this.active.set(key, recorder);
+        format = MOBILE ? await provenFormat() : pickFormat();
       } catch (error) {
-        console.error("Erro ao começar a gravação:", error);
-        this.onError(
-          `Não foi possível gravar ${target.label}: ${error instanceof Error ? error.message : String(error)}`,
-        );
+        if (!this.disposed) {
+          this.onError(`Não foi possível gravar: ${error instanceof Error ? error.message : String(error)}.`);
+        }
+        return started;
       }
-      this.onChange();
+      if (this.disposed) return started;
+
+      for (const { target, key } of queued) {
+        if (this.disposed) break;
+        if (this.active.has(key)) continue;
+        try {
+          const { id, file } = await window.myscreen.recording.open(target.label, format.ext);
+          if (this.disposed) {
+            void window.myscreen.recording.close(id).catch(() => {});
+            break;
+          }
+          const recorder = new SourceRecorder(this, target, id, file, format, mode, (message) => {
+            this.onError(message);
+            void this.stop(key);
+          });
+          this.active.set(key, recorder);
+          started.push(target);
+        } catch (error) {
+          if (!this.disposed) {
+            console.error("Erro ao começar a gravação:", error);
+            this.onError(
+              `Não foi possível gravar ${target.label}: ${error instanceof Error ? error.message : String(error)}`,
+            );
+          }
+        } finally {
+          this.starting.delete(key);
+        }
+        if (!this.disposed) this.onChange();
+      }
+      return started;
+    } finally {
+      for (const { key } of queued) this.starting.delete(key);
+      if (!this.disposed && this.active.size === 0 && this.starting.size === 0 && this.ctx?.state === "running") {
+        void this.ctx.suspend().catch(() => {});
+      }
     }
   }
 
@@ -411,6 +502,10 @@ export class RecordingEngine {
     } catch (error) {
       console.error("Erro ao fechar a gravação:", error);
       return recorder.file;
+    } finally {
+      if (!this.disposed && this.active.size === 0 && this.starting.size === 0 && this.ctx?.state === "running") {
+        void this.ctx.suspend().catch(() => {});
+      }
     }
   }
 
@@ -419,6 +514,7 @@ export class RecordingEngine {
   }
 
   async dispose(): Promise<void> {
+    this.disposed = true;
     this.offFailed();
     await this.stopAll();
     for (const entry of this.audio.values()) {

@@ -98,7 +98,7 @@ export function GreenRoom({
   const [audioTry, setAudioTry] = useState(0);
   const [videoTry, setVideoTry] = useState(0);
 
-  const [audioLevel, setAudioLevel] = useState(0);
+  const [isCapturing, setIsCapturing] = useState(false);
   const [audioBlocked, setAudioBlocked] = useState(false);
 
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -174,15 +174,28 @@ export function GreenRoom({
     let raf = 0;
     let lastPush = 0;
 
+    const removeResumeListeners = () => {
+      window.removeEventListener("pointerdown", resume);
+      window.removeEventListener("keydown", resume);
+    };
+
     // O Chromium só deixa o AudioContext rodar depois de um gesto, em alguns casos.
     const resume = () => {
       if (!ctx) return;
       const current = ctx;
+      if (current.state === "running") {
+        removeResumeListeners();
+        if (active) setAudioBlocked(false);
+        return;
+      }
       void current
         .resume()
         .catch(() => {})
         .then(() => {
-          if (active) setAudioBlocked(current.state !== "running");
+          if (!active) return;
+          const running = current.state === "running";
+          setAudioBlocked(!running);
+          if (running) removeResumeListeners();
         });
     };
     window.addEventListener("pointerdown", resume);
@@ -190,6 +203,7 @@ export function GreenRoom({
 
     const bar = meterBarRef.current;
     const meter = meterTrackRef.current;
+    meter?.setAttribute("aria-valuenow", "0");
     navigator.mediaDevices
       .getUserMedia({ audio: selectedAudioId ? { deviceId: { exact: selectedAudioId } } : true })
       .then((s) => {
@@ -208,14 +222,14 @@ export function GreenRoom({
           let sum = 0;
           for (const v of data) sum += v;
           const level = Math.min(100, sum / data.length);
+          const capturing = level > MIC_LIVE_THRESHOLD;
           // 60 Hz no DOM: a barra é o instrumento, não o estado do React.
           if (bar) bar.style.width = `${level}%`;
-          micIconRef.current?.classList.toggle("text-ok", level > MIC_LIVE_THRESHOLD);
+          micIconRef.current?.classList.toggle("text-ok", capturing);
           if (now - lastPush >= METER_THROTTLE_MS) {
             lastPush = now;
-            const rounded = Math.round(level);
-            meter?.setAttribute("aria-valuenow", String(rounded));
-            setAudioLevel(rounded);
+            meter?.setAttribute("aria-valuenow", String(Math.round(level)));
+            setIsCapturing((prev) => (prev === capturing ? prev : capturing));
           }
           raf = requestAnimationFrame(measure);
         };
@@ -231,12 +245,12 @@ export function GreenRoom({
     return () => {
       active = false;
       cancelAnimationFrame(raf);
-      window.removeEventListener("pointerdown", resume);
-      window.removeEventListener("keydown", resume);
+      removeResumeListeners();
       stream?.getTracks().forEach((t) => t.stop());
       void ctx?.close().catch(() => {});
       if (bar) bar.style.width = "0%";
-      setAudioLevel(0);
+      meter?.setAttribute("aria-valuenow", "0");
+      setIsCapturing(false);
       setAudioBlocked(false);
     };
   }, [audioEnabled, selectedAudioId, audioTry, loadDevices]);
@@ -344,7 +358,7 @@ export function GreenRoom({
                 Nível do microfone
               </span>
               <span className="text-[0.75rem] text-ink-3">
-                {!micLive ? "Indisponível" : audioLevel > MIC_LIVE_THRESHOLD ? "Captando áudio" : "Silêncio"}
+                {!micLive ? "Indisponível" : isCapturing ? "Captando áudio" : "Silêncio"}
               </span>
             </div>
             <div
@@ -353,11 +367,10 @@ export function GreenRoom({
               aria-label="Nível do microfone"
               aria-valuemin={0}
               aria-valuemax={100}
-              aria-valuenow={audioLevel}
               aria-valuetext={
                 !micLive
                   ? "Indisponível"
-                  : audioLevel > MIC_LIVE_THRESHOLD
+                  : isCapturing
                     ? "Captando áudio"
                     : "Silêncio"
               }

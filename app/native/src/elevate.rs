@@ -10,26 +10,65 @@ pub mod sys {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Foundation::{
         CloseHandle, GetLastError, ERROR_CANCELLED, ERROR_PIPE_BUSY, GENERIC_READ, HANDLE, HWND,
-        INVALID_HANDLE_VALUE, WAIT_OBJECT_0,
+        INVALID_HANDLE_VALUE, S_FALSE, S_OK, WAIT_OBJECT_0,
     };
-    use windows_sys::Win32::Storage::FileSystem::{CreateFileW, ReadFile, OPEN_EXISTING};
+    use windows_sys::Win32::Storage::FileSystem::{
+        CreateFileW, ReadFile, OPEN_EXISTING, SECURITY_ANONYMOUS, SECURITY_SQOS_PRESENT,
+    };
+    use windows_sys::Win32::System::Com::{
+        CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE,
+    };
     use windows_sys::Win32::System::Pipes::{GetNamedPipeServerProcessId, WaitNamedPipeW};
     use windows_sys::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject};
-    use windows_sys::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW};
+    use windows_sys::Win32::UI::Shell::{
+        ShellExecuteExW, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW,
+    };
     use windows_sys::Win32::UI::WindowsAndMessaging::SW_HIDE;
 
-    fn wide(s: &str) -> Vec<u16> {
-        std::ffi::OsStr::new(s).encode_wide().chain(Some(0)).collect()
+    struct StaComGuard(bool);
+
+    impl StaComGuard {
+        fn enter() -> Self {
+            let hr = unsafe {
+                CoInitializeEx(
+                    std::ptr::null(),
+                    (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32,
+                )
+            };
+            Self(hr == S_OK || hr == S_FALSE)
+        }
+    }
+
+    impl Drop for StaComGuard {
+        fn drop(&mut self) {
+            if self.0 {
+                unsafe { CoUninitialize() };
+            }
+        }
+    }
+
+    fn wide(s: &str) -> Result<Vec<u16>, String> {
+        if s.contains('\0') {
+            return Err("texto contém byte nulo".into());
+        }
+        Ok(std::ffi::OsStr::new(s)
+            .encode_wide()
+            .chain(Some(0))
+            .collect())
     }
 
     /// Roda `exe args` como administrador (pede o UAC, dono `hwnd`).
     /// Ok(false): a pessoa recusou.
     pub fn run_as_admin(exe: &str, args: &str, hwnd: isize, wait: bool) -> Result<bool, String> {
-        let verb = wide("runas");
-        let file = wide(exe);
-        let params = wide(args);
-        let directory = wait.then(|| std::path::Path::new(exe).parent())
-            .flatten().map(|parent| wide(&parent.to_string_lossy()));
+        let verb = wide("runas")?;
+        let file = wide(exe)?;
+        let params = wide(args)?;
+        let directory = wait
+            .then(|| std::path::Path::new(exe).parent())
+            .flatten()
+            .map(|parent| wide(&parent.to_string_lossy()))
+            .transpose()?;
+        let _com = StaComGuard::enter();
         unsafe {
             let mut info: SHELLEXECUTEINFOW = std::mem::zeroed();
             info.cbSize = std::mem::size_of::<SHELLEXECUTEINFOW>() as u32;
@@ -59,7 +98,11 @@ pub mod sys {
                 if !finished {
                     return Err("O instalador do UAC não concluiu.".into());
                 }
-                return if code == 0 { Ok(true) } else { Err(format!("O instalador do UAC saiu com código {code}.")) };
+                return if code == 0 {
+                    Ok(true)
+                } else {
+                    Err(format!("O instalador do UAC saiu com código {code}."))
+                };
             }
             match GetLastError() {
                 ERROR_CANCELLED => Ok(false),
@@ -80,11 +123,19 @@ pub mod sys {
     impl Pipe {
         /// Abre o pipe para leitura e recusa se o servidor não for `server_pid`.
         pub fn open(path: &str, server_pid: u32) -> Result<Pipe, String> {
-            let name = wide(path);
+            let name = wide(path)?;
             let mut tries = 0;
             let handle = loop {
                 let h = unsafe {
-                    CreateFileW(name.as_ptr(), GENERIC_READ, 0, std::ptr::null(), OPEN_EXISTING, 0, std::ptr::null_mut())
+                    CreateFileW(
+                        name.as_ptr(),
+                        GENERIC_READ,
+                        0,
+                        std::ptr::null(),
+                        OPEN_EXISTING,
+                        SECURITY_SQOS_PRESENT | SECURITY_ANONYMOUS,
+                        std::ptr::null_mut(),
+                    )
                 };
                 if h != INVALID_HANDLE_VALUE {
                     break h;
@@ -99,7 +150,9 @@ pub mod sys {
             let pipe = Pipe(handle);
             let mut pid = 0u32;
             if unsafe { GetNamedPipeServerProcessId(pipe.0, &mut pid) } == 0 || pid != server_pid {
-                return Err(format!("o pipe não é do MyScreen (servidor {pid}, esperado {server_pid})"));
+                return Err(format!(
+                    "o pipe não é do MyScreen (servidor {pid}, esperado {server_pid})"
+                ));
             }
             Ok(pipe)
         }
@@ -107,7 +160,15 @@ pub mod sys {
         /// Lê até `buf.len()` bytes; 0 = o outro lado fechou.
         pub fn read(&self, buf: &mut [u8]) -> usize {
             let mut n = 0u32;
-            let ok = unsafe { ReadFile(self.0, buf.as_mut_ptr(), buf.len() as u32, &mut n, std::ptr::null_mut()) };
+            let ok = unsafe {
+                ReadFile(
+                    self.0,
+                    buf.as_mut_ptr(),
+                    buf.len() as u32,
+                    &mut n,
+                    std::ptr::null_mut(),
+                )
+            };
             if ok == 0 {
                 0
             } else {
@@ -126,17 +187,34 @@ pub mod sys {
                 return;
             }
             pending.extend_from_slice(&buf[..n]);
-            while let Some(i) = pending.iter().position(|&b| b == b'\n') {
-                let line: Vec<u8> = pending.drain(..=i).collect();
-                let text = String::from_utf8_lossy(&line[..line.len() - 1]).into_owned();
-                if !text.is_empty() {
+            let mut cursor = 0;
+            while let Some(rel) = pending[cursor..].iter().position(|&b| b == b'\n') {
+                let end = cursor + rel;
+                let line = &pending[cursor..end];
+                if !line.is_empty() {
+                    let text = String::from_utf8_lossy(line).into_owned();
                     on_line(text);
                 }
+                cursor = end + 1;
+            }
+            if cursor > 0 {
+                pending.drain(..cursor);
             }
             // Uma linha sem fim de 1 MB não é comando nosso.
             if pending.len() > 1 << 20 {
                 return;
             }
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::wide;
+
+        #[test]
+        fn wide_rejeita_nulo_interno() {
+            assert!(wide("ok").is_ok());
+            assert!(wide("a\0b").is_err());
         }
     }
 }

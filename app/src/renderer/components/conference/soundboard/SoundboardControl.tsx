@@ -190,6 +190,7 @@ export function SoundboardControl({ board }: { board: SoundboardState }) {
                                 if (e.key === "Escape") {
                                   // Esc cancela a edição, não fecha o painel.
                                   e.stopPropagation();
+                                  e.nativeEvent.stopImmediatePropagation();
                                   setEditing(null);
                                 }
                               }}

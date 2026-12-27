@@ -43,6 +43,8 @@ export function RecordDialog({
   onReveal: (file: string | null) => void;
 }) {
   const panelRef = useRef<HTMLDivElement>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
   const [selected, setSelected] = useState<string[]>([]);
   const [audio, setAudio] = useState<RecordAudio>(readAudioMode);
   const now = useNow(open && recordings.length > 0);
@@ -68,7 +70,7 @@ export function RecordDialog({
     function onKeyDown(event: KeyboardEvent) {
       if (event.key === "Escape") {
         event.preventDefault();
-        onClose();
+        onCloseRef.current();
         return;
       }
       if (event.key !== "Tab" || !panelRef.current) return;
@@ -91,7 +93,7 @@ export function RecordDialog({
       document.removeEventListener("keydown", onKeyDown);
       previouslyFocused?.focus?.();
     };
-  }, [open, onClose]);
+  }, [open]);
 
   if (!open) return null;
 

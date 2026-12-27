@@ -32,6 +32,12 @@ function BackdropCanvas({ effect }: { effect: Exclude<ThemeEffect, "none"> }) {
     const make = FACTORIES[effect];
     let draw: Draw = make(size);
 
+    const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const drawStill = () => {
+      // Alguns passos para o desenho "assentar", e para.
+      for (let i = 0; i < 90; i++) draw(ctx, size, i / 30, 1 / 30);
+    };
+
     const resize = () => {
       const dpr = Math.min(window.devicePixelRatio || 1, 1.25);
       size.w = window.innerWidth;
@@ -40,10 +46,10 @@ function BackdropCanvas({ effect }: { effect: Exclude<ThemeEffect, "none"> }) {
       canvas.height = Math.round(size.h * dpr);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       draw = make(size);
+      if (still) drawStill();
     };
     resize();
 
-    const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     let raf = 0;
     let last = performance.now();
     let acc = 0;
@@ -59,10 +65,6 @@ function BackdropCanvas({ effect }: { effect: Exclude<ThemeEffect, "none"> }) {
       draw(ctx, size, now / 1000, Math.max(dt, FRAME) / 1000);
     };
 
-    if (still) {
-      // Alguns passos para o desenho "assentar", e para.
-      for (let i = 0; i < 90; i++) draw(ctx, size, i / 30, 1 / 30);
-    }
     // Na bandeja ou minimizada, nem um quadro.
     const run = () => {
       cancelAnimationFrame(raf);
@@ -122,6 +124,15 @@ const FACTORIES: Record<Exclude<ThemeEffect, "none">, (size: Size) => Draw> = {
       v: rand(240, 900),
       c: pick(["#00f0ff", "#ff008c", "#fcee0a"]),
     }));
+    const scanCanvas = document.createElement("canvas");
+    scanCanvas.width = 1;
+    scanCanvas.height = 3;
+    const scanCtx = scanCanvas.getContext("2d");
+    if (scanCtx) {
+      scanCtx.fillStyle = "rgba(0,0,0,0.18)";
+      scanCtx.fillRect(0, 0, 1, 1);
+    }
+    let scanPattern: CanvasPattern | null | undefined;
     let nextGlitch = rand(5, 10);
     let glitchUntil = 0;
     return (ctx, { w, h }, t, dt) => {
@@ -149,13 +160,15 @@ const FACTORIES: Record<Exclude<ThemeEffect, "none">, (size: Size) => Draw> = {
       }
       ctx.stroke();
 
-      // Linha do horizonte.
-      ctx.strokeStyle = "rgba(0,240,255,0.55)";
-      ctx.shadowColor = "#00f0ff";
-      ctx.shadowBlur = 12;
+      // Linha do horizonte (brilho em camadas, sem shadowBlur por quadro).
       ctx.beginPath();
       ctx.moveTo(0, horizon);
       ctx.lineTo(w, horizon);
+      ctx.strokeStyle = "rgba(0,240,255,0.16)";
+      ctx.lineWidth = 7;
+      ctx.stroke();
+      ctx.strokeStyle = "rgba(0,240,255,0.6)";
+      ctx.lineWidth = 1.5;
       ctx.stroke();
 
       // Pacotes de dados.
@@ -169,19 +182,25 @@ const FACTORIES: Record<Exclude<ThemeEffect, "none">, (size: Size) => Draw> = {
         sg.addColorStop(0, "rgba(0,0,0,0)");
         sg.addColorStop(1, s.c);
         ctx.strokeStyle = sg;
-        ctx.shadowColor = s.c;
-        ctx.globalAlpha = 0.55;
         ctx.beginPath();
         ctx.moveTo(s.x - s.len, s.y);
         ctx.lineTo(s.x, s.y);
+        ctx.globalAlpha = 0.2;
+        ctx.lineWidth = 4;
+        ctx.stroke();
+        ctx.globalAlpha = 0.58;
+        ctx.lineWidth = 1.25;
         ctx.stroke();
       }
       ctx.globalAlpha = 1;
-      ctx.shadowBlur = 0;
+      ctx.lineWidth = 1;
 
-      // Scanlines.
-      ctx.fillStyle = "rgba(0,0,0,0.18)";
-      for (let y = 0; y < h; y += 3) ctx.fillRect(0, y, w, 1);
+      // Scanlines (padrão 1×3 pré-renderizado uma vez por redimensionamento).
+      if (scanPattern === undefined) scanPattern = ctx.createPattern(scanCanvas, "repeat");
+      if (scanPattern) {
+        ctx.fillStyle = scanPattern;
+        ctx.fillRect(0, 0, w, h);
+      }
 
       if (t > nextGlitch) {
         glitchUntil = t + 0.14;
@@ -341,17 +360,40 @@ const FACTORIES: Record<Exclude<ThemeEffect, "none">, (size: Size) => Draw> = {
 
   /** Shadow: brasas subindo e, de vez em quando, um rastro de velocidade. */
   embers(size) {
+    const colors = ["#ff2a3d", "#ff5a2a", "#e0182b", "#ffb347"] as const;
+    const SPRITE_SIZE = 32;
+    const BASE_R = 3;
+    const sprites = new Map<string, HTMLCanvasElement>();
+    for (const color of colors) {
+      const c = document.createElement("canvas");
+      c.width = SPRITE_SIZE;
+      c.height = SPRITE_SIZE;
+      const sctx = c.getContext("2d");
+      if (sctx) {
+        sctx.fillStyle = color;
+        sctx.shadowColor = color;
+        sctx.shadowBlur = 8;
+        sctx.beginPath();
+        sctx.arc(SPRITE_SIZE / 2, SPRITE_SIZE / 2, BASE_R, 0, Math.PI * 2);
+        sctx.fill();
+      }
+      sprites.set(color, c);
+    }
+
     const count = Math.round(Math.min(120, Math.max(50, (size.w * size.h) / 16000)));
-    const spawn = (anywhere: boolean) => ({
-      x: rand(0, size.w),
-      y: anywhere ? rand(0, size.h) : size.h + rand(0, 40),
-      r: rand(1.2, 3.4),
-      vy: rand(18, 60),
-      vx: rand(-8, 8),
-      life: rand(0.5, 1),
-      ph: rand(0, 10),
-      c: pick(["#ff2a3d", "#ff5a2a", "#e0182b", "#ffb347"]),
-    });
+    const spawn = (anywhere: boolean) => {
+      const c = pick(colors);
+      return {
+        x: rand(0, size.w),
+        y: anywhere ? rand(0, size.h) : size.h + rand(0, 40),
+        r: rand(1.2, 3.4),
+        vy: rand(18, 60),
+        vx: rand(-8, 8),
+        life: rand(0.5, 1),
+        ph: rand(0, 10),
+        sprite: sprites.get(c)!,
+      };
+    };
     const embers = Array.from({ length: count }, () => spawn(true));
     let dash: { x: number; y: number; t0: number; angle: number } | null = null;
     let nextDash = rand(4, 8);
@@ -366,14 +408,9 @@ const FACTORIES: Record<Exclude<ThemeEffect, "none">, (size: Size) => Draw> = {
         if (e.y < -10) embers[i] = spawn(false);
         const flicker = 0.6 + 0.4 * Math.sin(t * 9 + e.ph);
         ctx.globalAlpha = Math.min(1, (0.25 + fade) * e.life * flicker);
-        ctx.fillStyle = e.c;
-        ctx.shadowColor = e.c;
-        ctx.shadowBlur = 8;
-        ctx.beginPath();
-        ctx.arc(e.x, e.y, e.r, 0, Math.PI * 2);
-        ctx.fill();
+        const s = (SPRITE_SIZE * e.r) / BASE_R;
+        ctx.drawImage(e.sprite, e.x - s / 2, e.y - s / 2, s, s);
       }
-      ctx.shadowBlur = 0;
 
       // Rastro de velocidade: uma lâmina vermelha cruzando a tela.
       if (!dash && t > nextDash) {
@@ -460,6 +497,38 @@ const FACTORIES: Record<Exclude<ThemeEffect, "none">, (size: Size) => Draw> = {
       r: rand(0.4, 1.4),
       ph: rand(0, 10),
     }));
+
+    // Sol brilhante pré-renderizado uma vez por redimensionamento (sem shadowBlur por quadro).
+    const r = Math.min(size.w, size.h) * 0.2;
+    const pad = Math.ceil(r + 64);
+    const sunSize = r > 0 ? pad * 2 : 0;
+    let sunSprite: HTMLCanvasElement | null = null;
+    let sunWork: HTMLCanvasElement | null = null;
+    let sunWorkCtx: CanvasRenderingContext2D | null = null;
+    if (sunSize > 0) {
+      sunSprite = document.createElement("canvas");
+      sunSprite.width = sunSize;
+      sunSprite.height = sunSize;
+      const sctx = sunSprite.getContext("2d");
+      if (sctx) {
+        const sun = sctx.createLinearGradient(0, pad - r, 0, pad + r);
+        sun.addColorStop(0, "#fffb96");
+        sun.addColorStop(0.5, "#ff71ce");
+        sun.addColorStop(1, "#b967ff");
+        sctx.shadowColor = "#ff71ce";
+        sctx.shadowBlur = 50;
+        sctx.globalAlpha = 0.85;
+        sctx.fillStyle = sun;
+        sctx.beginPath();
+        sctx.arc(pad, pad, r, 0, Math.PI * 2);
+        sctx.fill();
+      }
+      sunWork = document.createElement("canvas");
+      sunWork.width = sunSize;
+      sunWork.height = sunSize;
+      sunWorkCtx = sunWork.getContext("2d");
+    }
+
     return (ctx, { w, h }, t) => {
       ctx.clearRect(0, 0, w, h);
       const horizon = h * 0.6;
@@ -474,41 +543,28 @@ const FACTORIES: Record<Exclude<ThemeEffect, "none">, (size: Size) => Draw> = {
       ctx.globalAlpha = 1;
 
       // Sol com faixas recortadas que descem devagar.
-      const r = Math.min(w, h) * 0.2;
       const cx = w / 2;
       const cy = horizon - r * 0.35;
-      ctx.save();
-      ctx.beginPath();
-      ctx.rect(0, 0, w, horizon);
-      ctx.clip();
-      const sun = ctx.createLinearGradient(0, cy - r, 0, cy + r);
-      sun.addColorStop(0, "#fffb96");
-      sun.addColorStop(0.5, "#ff71ce");
-      sun.addColorStop(1, "#b967ff");
-      ctx.shadowColor = "#ff71ce";
-      ctx.shadowBlur = 50;
-      ctx.globalAlpha = 0.85;
-      ctx.fillStyle = sun;
-      ctx.beginPath();
-      ctx.arc(cx, cy, r, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.shadowBlur = 0;
-      ctx.globalCompositeOperation = "destination-out";
-      const shift = (t * 6) % 14;
-      for (let i = 0; i < 9; i++) {
-        const y = cy + i * 14 + shift - 10;
-        const th = 1 + i * 0.9;
-        ctx.fillRect(cx - r, y, r * 2, th);
+      if (sunSprite && sunWork && sunWorkCtx) {
+        sunWorkCtx.globalCompositeOperation = "source-over";
+        sunWorkCtx.clearRect(0, 0, sunSize, sunSize);
+        sunWorkCtx.drawImage(sunSprite, 0, 0);
+        sunWorkCtx.globalCompositeOperation = "destination-out";
+        const shift = (t * 6) % 14;
+        for (let i = 0; i < 9; i++) {
+          const y = pad + i * 14 + shift - 10;
+          const th = 1 + i * 0.9;
+          sunWorkCtx.fillRect(pad - r, y, r * 2, th);
+        }
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(0, 0, w, horizon);
+        ctx.clip();
+        ctx.drawImage(sunWork, cx - pad, cy - pad);
+        ctx.restore();
       }
-      ctx.restore();
-      ctx.globalCompositeOperation = "source-over";
-      ctx.globalAlpha = 1;
 
-      // Grade.
-      ctx.strokeStyle = "rgba(1,205,254,0.45)";
-      ctx.lineWidth = 1;
-      ctx.shadowColor = "#01cdfe";
-      ctx.shadowBlur = 6;
+      // Grade (brilho em duas passagens, sem shadowBlur por quadro).
       ctx.beginPath();
       for (let i = -20; i <= 20; i++) {
         ctx.moveTo(cx + i * 22, horizon);
@@ -523,8 +579,12 @@ const FACTORIES: Record<Exclude<ThemeEffect, "none">, (size: Size) => Draw> = {
       }
       ctx.moveTo(0, horizon);
       ctx.lineTo(w, horizon);
+      ctx.strokeStyle = "rgba(1,205,254,0.16)";
+      ctx.lineWidth = 3;
       ctx.stroke();
-      ctx.shadowBlur = 0;
+      ctx.strokeStyle = "rgba(1,205,254,0.48)";
+      ctx.lineWidth = 1;
+      ctx.stroke();
     };
   },
 };

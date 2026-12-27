@@ -20,15 +20,6 @@ export function App() {
   const viewRef = useRef(view);
   viewRef.current = view;
 
-  useEffect(() => {
-    void window.myscreen.app.info().then((i) => setVersion(i.version));
-    void window.myscreen.updates.status().then(setUpdate);
-    void window.myscreen.api.desktopInfo().then((r) => {
-      if (r.ok) setMinVersion(r.data.minVersion);
-    });
-    return window.myscreen.updates.onStatus(setUpdate);
-  }, []);
-
   const updateRequired = isUpdateRequired(update, version, minVersion);
   const updateRequiredRef = useRef(updateRequired);
   updateRequiredRef.current = updateRequired;
@@ -44,11 +35,57 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    void window.myscreen.app.consumePendingRoom().then((id) => {
-      if (id) goRoom(id);
+    let alive = true;
+    let gotLiveUpdate = false;
+    let latestUpdate: UpdateStatus = { state: "idle" };
+    let resolvedVersion = "";
+    let resolvedMinVersion: string | null = null;
+
+    const offStatus = window.myscreen.updates.onStatus((status) => {
+      gotLiveUpdate = true;
+      latestUpdate = status;
+      setUpdate(status);
+      if (resolvedVersion) {
+        updateRequiredRef.current = isUpdateRequired(status, resolvedVersion, resolvedMinVersion);
+      }
     });
-    return window.myscreen.app.onNavigate(goRoom);
+
+    void Promise.allSettled([
+      window.myscreen.app.info(),
+      window.myscreen.updates.status(),
+      window.myscreen.api.desktopInfo(),
+    ]).then(([infoRes, statusRes, desktopRes]) => {
+      if (!alive) return;
+      if (infoRes.status === "fulfilled") {
+        resolvedVersion = infoRes.value.version;
+        setVersion(resolvedVersion);
+      }
+      const initialUpdate =
+        !gotLiveUpdate && statusRes.status === "fulfilled" ? statusRes.value : latestUpdate;
+      if (!gotLiveUpdate && statusRes.status === "fulfilled") {
+        setUpdate(initialUpdate);
+      }
+      if (desktopRes.status === "fulfilled" && desktopRes.value.ok) {
+        resolvedMinVersion = desktopRes.value.data.minVersion;
+        setMinVersion(resolvedMinVersion);
+      }
+
+      const required = isUpdateRequired(initialUpdate, resolvedVersion, resolvedMinVersion);
+      updateRequiredRef.current = required;
+      if (required) return;
+
+      void window.myscreen.app.consumePendingRoom().then((id) => {
+        if (alive && id) goRoom(id);
+      });
+    });
+
+    return () => {
+      alive = false;
+      offStatus();
+    };
   }, [goRoom]);
+
+  useEffect(() => window.myscreen.app.onNavigate(goRoom), [goRoom]);
 
   return (
     <>

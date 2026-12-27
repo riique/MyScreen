@@ -41,6 +41,8 @@ export function AppSettingsDialog({ open, onClose }: { open: boolean; onClose: (
   const theme = useThemeState();
   const [section, setSection] = useState<Section>("tema");
   const panelRef = useRef<HTMLDivElement>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
   useEffect(() => {
     if (!open) return;
@@ -52,11 +54,11 @@ export function AppSettingsDialog({ open, onClose }: { open: boolean; onClose: (
     });
     panelRef.current?.focus();
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") onCloseRef.current();
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [open, onClose]);
+  }, [open]);
 
   if (!open) return null;
 
@@ -274,18 +276,16 @@ export function AppSettingsDialog({ open, onClose }: { open: boolean; onClose: (
             {section === "updates" ? (
               <div>
                 <UpdatesRow />
-                <CheckCell
-                  name="set-auto-update"
-                  checked={settings?.autoDownloadUpdates ?? true}
-                  disabled={!settings}
-                  onChange={(v) => void toggleAutoDownload(v)}
-                  label="Baixar atualizações automaticamente"
-                  note={
-                    MOBILE
-                      ? "Baixa assim que sai uma versão nova. Quem instala é o Android, com a sua confirmação, e nunca no meio de uma chamada."
-                      : "Baixa em segundo plano assim que sai uma versão nova. Nunca instala no meio de uma chamada; com o app esquecido na bandeja, instala sozinho e volta para lá."
-                  }
-                />
+                {MOBILE ? (
+                  <CheckCell
+                    name="set-auto-update"
+                    checked={settings?.autoDownloadUpdates ?? true}
+                    disabled={!settings}
+                    onChange={(v) => void toggleAutoDownload(v)}
+                    label="Baixar atualizações automaticamente"
+                    note="Baixa assim que sai uma versão nova. Quem instala é o Android, com a sua confirmação, e nunca no meio de uma chamada."
+                  />
+                ) : null}
                 <div className="mt-4 flex items-center justify-between gap-4 bg-sheet p-5 [border-radius:var(--radius-sheet)]">
                   <p className="text-[0.8125rem] leading-[1.5] text-ink-3">
                     Se algo falhar, os registros de erro ajudam a descobrir o porquê. Ficam só neste {THIS_DEVICE}.

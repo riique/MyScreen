@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -60,10 +60,17 @@ export async function readRichClipboard(lastKey: string | null): Promise<RichCli
   if (paths.length > 0) {
     const stats = await Promise.all(paths.map(async (p) => ({ p, st: await fs.stat(p).catch(() => null) })));
     const files = stats.filter((f) => f.st?.isFile());
-    const folders = stats.length - files.length;
-    const key = "f:" + sha1(files.map((f) => `${f.p}|${f.st!.size}|${f.st!.mtimeMs}`).join("\n"));
+    const folders = stats.filter((f) => f.st?.isDirectory()).length;
+    const key =
+      "f:" +
+      sha1(
+        stats
+          .map((f) => (f.st?.isFile() ? `F|${f.p}|${f.st.size}|${f.st.mtimeMs}` : `D|${f.p}|${f.st?.mtimeMs ?? 0}`))
+          .join("\n"),
+      );
     if (key === lastKey) return { kind: "same" };
     if (files.length === 0) {
+      if (folders === 0) return { kind: "empty" };
       return { kind: "unsupported", key, message: "Pastas não vão pela área de transferência: copie os arquivos de dentro delas." };
     }
     const total = files.reduce((n, f) => n + f.st!.size, 0);
@@ -74,9 +81,36 @@ export async function readRichClipboard(lastKey: string | null): Promise<RichCli
         message: `Arquivos demais para colar no outro PC (no máximo ${MAX_CLIP_FILES} arquivos e ${MAX_CLIP_FILES_BYTES / 1024 / 1024} MB).`,
       };
     }
-    const read = await Promise.all(
-      files.map(async (f) => ({ name: path.basename(f.p), bytes: new Uint8Array(await fs.readFile(f.p)) })),
+    const results = await Promise.all(
+      files.map(async (f) => {
+        try {
+          return { name: path.basename(f.p), bytes: new Uint8Array(await fs.readFile(f.p)) };
+        } catch {
+          return null;
+        }
+      }),
     );
+    const read: { name: string; bytes: Uint8Array }[] = [];
+    let actualTotal = 0;
+    for (const item of results) {
+      if (!item) continue;
+      actualTotal += item.bytes.byteLength;
+      if (actualTotal > MAX_CLIP_FILES_BYTES) {
+        return {
+          kind: "unsupported",
+          key,
+          message: `Arquivos demais para colar no outro PC (no máximo ${MAX_CLIP_FILES} arquivos e ${MAX_CLIP_FILES_BYTES / 1024 / 1024} MB).`,
+        };
+      }
+      read.push(item);
+    }
+    if (read.length === 0) {
+      return {
+        kind: "unsupported",
+        key,
+        message: "Não foi possível ler os arquivos copiados (podem estar em uso ou terem sido movidos).",
+      };
+    }
     return { kind: "files", key, files: read, skippedFolders: folders };
   }
 
@@ -133,7 +167,10 @@ async function pruneOld(root: string): Promise<void> {
   }
 }
 
-export async function writeClipboardFiles(files: { name: string; bytes: Uint8Array }[]): Promise<string[]> {
+export async function writeClipboardFiles(
+  files: { name: string; bytes: Uint8Array }[],
+  powershellPath?: string | null,
+): Promise<string[]> {
   const root = receivedRoot();
   await fs.mkdir(root, { recursive: true });
   void pruneOld(root);
@@ -141,38 +178,76 @@ export async function writeClipboardFiles(files: { name: string; bytes: Uint8Arr
   const used = new Set<string>();
   const paths: string[] = [];
   for (const f of files) {
-    let name = safeFileName(f.name);
-    const dot = name.lastIndexOf(".");
+    const baseName = safeFileName(f.name);
+    const dot = baseName.lastIndexOf(".");
+    let name = baseName;
     for (let n = 2; used.has(name.toLowerCase()); n++) {
-      name = dot > 0 ? `${safeFileName(f.name).slice(0, dot)} (${n})${safeFileName(f.name).slice(dot)}` : `${name} (${n})`;
+      name = dot > 0 ? `${baseName.slice(0, dot)} (${n})${baseName.slice(dot)}` : `${baseName} (${n})`;
     }
     used.add(name.toLowerCase());
     const full = path.join(dir, name);
     await fs.writeFile(full, f.bytes, { flag: "wx" });
     paths.push(full);
   }
-  await setFileDropList(paths);
+  await setFileDropList(paths, powershellPath);
   return paths;
+}
+
+/** Script fixo: os caminhos nunca entram no código, vêm só como JSON UTF-8 pelo stdin. */
+const SET_FILE_DROP_ENCODED = Buffer.from(
+  "$ErrorActionPreference = 'Stop'; [Console]::InputEncoding = [Text.Encoding]::UTF8; $p = [Console]::In.ReadToEnd() | ConvertFrom-Json; Set-Clipboard -LiteralPath @($p)",
+  "utf16le",
+).toString("base64");
+
+function systemPowershellPath(explicit?: string | null): string {
+  if (explicit) return explicit;
+  const root = process.env.SystemRoot || process.env.WINDIR || "C:\\Windows";
+  return path.join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
 }
 
 /**
  * O Electron não escreve CF_HDROP; o `Set-Clipboard -LiteralPath` do PowerShell
- * escreve. Os caminhos são todos nossos, dentro de %TEMP%, e vão entre aspas
- * simples escapadas, no comando codificado (nada passa por um shell).
+ * escreve. Os caminhos são todos nossos, dentro de %TEMP%, e chegam como dados
+ * UTF-8 JSON via `stdin` (nenhum caminho é interpolado no script).
  */
-function setFileDropList(paths: string[]): Promise<void> {
-  // Sem o "Stop", um caminho recusado é erro não fatal e o PowerShell sai com 0.
-  const script = "param([string[]]$p) Set-Clipboard -LiteralPath $p";
-  const encoded = Buffer.from(
-    `$ErrorActionPreference = 'Stop'; & { ${script} } @(${paths.map((p) => `'${p.replace(/'/g, "''")}'`).join(",")})`,
-    "utf16le",
-  ).toString("base64");
+function setFileDropList(paths: string[], powershellPath?: string | null): Promise<void> {
+  if (paths.length === 0) return Promise.resolve();
+  const exe = systemPowershellPath(powershellPath);
   return new Promise((resolve, reject) => {
-    execFile(
-      "powershell.exe",
-      ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-STA", "-EncodedCommand", encoded],
-      { windowsHide: true, timeout: 15_000 },
-      (error) => (error ? reject(error) : resolve()),
+    const child = spawn(
+      exe,
+      ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-STA", "-EncodedCommand", SET_FILE_DROP_ENCODED],
+      { windowsHide: true, stdio: ["pipe", "ignore", "pipe"] },
     );
+    let stderr = "";
+    let settled = false;
+    const finish = (err?: Error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (err) reject(err);
+      else resolve();
+    };
+    const timer = setTimeout(() => {
+      try {
+        child.kill();
+      } catch {
+        // processo já encerrado
+      }
+      finish(new Error("PowerShell demorou demais para gravar os arquivos na área de transferência."));
+    }, 15_000);
+    child.stderr.setEncoding("utf8");
+    child.stderr.on("data", (chunk: string) => {
+      if (stderr.length < 4096) stderr += chunk;
+    });
+    child.stdin.on("error", () => {
+      // Se o processo sair antes de ler o stdin, o erro real vem no 'close' ou 'error'.
+    });
+    child.once("error", (error) => finish(error));
+    child.once("close", (code, signal) => {
+      if (code === 0) finish();
+      else finish(new Error(`Set-Clipboard falhou (${code ?? signal})${stderr ? `: ${stderr.trim()}` : ""}`));
+    });
+    child.stdin.end(JSON.stringify(paths), "utf8");
   });
 }

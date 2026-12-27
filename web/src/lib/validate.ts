@@ -22,7 +22,9 @@ export class HttpError extends Error {
     readonly status: number,
     message: string,
     /** Nome técnico do campo, para a UI marcar só o input culpado. */
-    readonly field?: string
+    readonly field?: string,
+    /** Tempo em segundos para o cabeçalho `Retry-After` (ex.: 429). */
+    readonly retryAfterSeconds?: number
   ) {
     super(message);
     this.name = "HttpError";
@@ -74,6 +76,84 @@ export function str(body: Record<string, unknown>, field: string, opts: StringRu
 }
 
 /**
+ * Lê o corpo JSON como objeto simples. JSON inválido, `null`, primitivos ou
+ * arrays devolvem `{}` em vez de provocar `TypeError` (500) nos acessos de
+ * campo seguintes.
+ */
+export async function readJsonObject(req: Request): Promise<Record<string, unknown>> {
+  const body: unknown = await req.json().catch(() => null);
+  if (typeof body !== "object" || body === null || Array.isArray(body)) {
+    return {};
+  }
+  return body as Record<string, unknown>;
+}
+
+/**
+ * Lê um corpo `multipart/form-data` com teto rígido de bytes.
+ *
+ * Além de checar `Content-Length` quando presente, lê o stream com contador de
+ * bytes para que uploads chunked (sem `Content-Length`) ou com cabeçalho
+ * mentiroso nunca acumulem memória sem limite antes do `formData()`.
+ */
+export async function readFormDataWithLimit(
+  req: Request,
+  maxBytes: number,
+  tooLargeMessage: string
+): Promise<FormData | null> {
+  const rawLen = req.headers.get("content-length");
+  if (rawLen !== null) {
+    const length = Number(rawLen);
+    if (Number.isFinite(length) && length > maxBytes) {
+      throw new HttpError(413, tooLargeMessage);
+    }
+  }
+
+  const contentType = req.headers.get("content-type");
+  if (!contentType) return null;
+
+  const body = req.body;
+  if (!body) {
+    return req.formData().catch(() => null);
+  }
+
+  const reader = body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) {
+        total += value.byteLength;
+        if (total > maxBytes) {
+          await reader.cancel().catch(() => {});
+          throw new HttpError(413, tooLargeMessage);
+        }
+        chunks.push(value);
+      }
+    }
+  } catch (err) {
+    if (err instanceof HttpError) throw err;
+    return null;
+  } finally {
+    reader.releaseLock();
+  }
+
+  const combined = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    combined.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+
+  return new Response(combined, {
+    headers: { "content-type": contentType },
+  })
+    .formData()
+    .catch(() => null);
+}
+
+/**
  * Envolve um handler de rota e traduz `HttpError` em resposta, sem engolir
  * excecoes inesperadas: essas continuam sendo logadas e viram 500 opaco.
  *
@@ -88,9 +168,15 @@ export function withErrorHandling<Args extends unknown[]>(
       return await handler(req, ...args);
     } catch (err) {
       if (err instanceof HttpError) {
+        const headers =
+          err.retryAfterSeconds !== undefined
+            ? { "Retry-After": String(Math.max(1, Math.ceil(err.retryAfterSeconds))) }
+            : err.status === 429
+              ? { "Retry-After": "60" }
+              : undefined;
         return NextResponse.json(
           { error: err.message, field: err.field ?? null },
-          { status: err.status, headers: err.status === 429 ? { "Retry-After": "900" } : undefined }
+          { status: err.status, headers }
         );
       }
       console.error("Erro não tratado na rota:", err);

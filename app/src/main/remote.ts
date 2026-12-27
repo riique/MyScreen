@@ -20,13 +20,14 @@ import { MAX_CLIP_FILES, MAX_CLIP_FILES_BYTES, isId, parseCtl, randomId, type Ct
 import { isProof, unattendedChallengeMessage } from "../shared/remote/unattendedAuth";
 import { nativeModulePath } from "./audio";
 import { appImage } from "./icons";
-import { HELPER_FLAG, PARENT_FLAG } from "./inputHelper";
+import { AUTH_FLAG, HELPER_FLAG, PARENT_FLAG } from "./inputHelper";
 import { movePeerCursor, startPeerCursor, stopPeerCursor } from "./peerCursor";
 import { RemoteAdmin } from "./remoteAdmin";
 import { readRichClipboard, writeClipboardFiles, writeClipboardImage } from "./remoteClipboard";
 import { RemoteGate, type HostShare, type InjectCommand, type SessionInfo, type UnattendedVerifier } from "./remoteGate";
 import { asBoolean, asObject, asString, assertAppSender } from "./security";
 import { getSettings, getUnattendedCredential } from "./settings";
+import { hwndOf } from "./topmost";
 import { uacSetupArgs } from "./uacSetup";
 import { getMainWindow, getSharing, onSharingChanged, showMainWindow } from "./windows";
 
@@ -50,7 +51,7 @@ type WorkerMessage =
   | { type: "localMouse"; x?: number; y?: number; down?: boolean }
   | { type: "hook-error"; message: string }
   | { type: "dryrun"; cmd: InjectCommand }
-  | { type: "elevate"; ok: boolean; error: string | null };
+  | { type: "elevate"; id: number; ok: boolean; error: string | null };
 
 let child: UtilityProcess | null = null;
 let probe: Promise<RemoteCapabilities> | null = null;
@@ -59,7 +60,46 @@ const sessionListeners = new Set<(active: boolean) => void>();
 /** Auxiliar elevado conectado: o input vai por ele, e janelas de administrador recebem. */
 let elevatedLink: net.Socket | null = null;
 let elevating = false;
-let onElevate: ((msg: WorkerMessage & { type: "elevate" }) => void) | null = null;
+let elevateSeq = 0;
+const elevatePending = new Map<number, (msg: WorkerMessage & { type: "elevate" }) => void>();
+
+/** Fila serializada de escritas na área de transferência do SO (texto, imagem e arquivos). */
+let osClipQueue: Promise<void> = Promise.resolve();
+/** Promessa em voo de escrita de texto da área de transferência: `inject` espera por ela (Ctrl+V). */
+let textClipQueue: Promise<void> | null = null;
+/** Fila de comandos `inject` atrasados atrás de `textClipQueue` (nula no caminho rápido). */
+let injectChain: Promise<void> | null = null;
+
+function enqueueOsClip(work: () => Promise<void>): Promise<void> {
+  const next = osClipQueue.then(work, work);
+  osClipQueue = next.catch(() => {});
+  return next;
+}
+
+function dispatchInject(cmd: InjectCommand): void {
+  if (elevatedLink && !elevatedLink.destroyed) {
+    elevatedLink.write(`${JSON.stringify(cmd)}\n`);
+  } else {
+    child?.postMessage({ type: "inject", cmd });
+  }
+}
+
+function scheduleInject(cmd: InjectCommand): void {
+  if (!textClipQueue && !injectChain) {
+    dispatchInject(cmd);
+    return;
+  }
+  const barrier = injectChain ?? textClipQueue ?? Promise.resolve();
+  const next = barrier
+    .catch(() => {})
+    .then(() => {
+      dispatchInject(cmd);
+    })
+    .finally(() => {
+      if (injectChain === next) injectChain = null;
+    });
+  injectChain = next;
+}
 
 const DRY_RUN = process.env.MYSCREEN_INPUT_DRYRUN === "1";
 let uacPath: string | null = null;
@@ -90,10 +130,14 @@ function ensureChild(): UtilityProcess {
       case "elevated":
         if (!elevatedLink) gate.setElevated(msg.on);
         break;
-      case "elevate":
-        onElevate?.(msg);
-        onElevate = null;
+      case "elevate": {
+        const resolve = elevatePending.get(msg.id);
+        if (resolve) {
+          elevatePending.delete(msg.id);
+          resolve(msg);
+        }
         break;
+      }
       case "error":
         console.warn("Controle remoto:", msg.message);
         break;
@@ -113,18 +157,33 @@ function ensureChild(): UtilityProcess {
       case "hookKey":
         if (hookOwner && !hookOwner.isDestroyed()) hookOwner.send("remote:hookKey", msg.scancode, msg.down);
         break;
-      case "hook-error":
+      case "hook-error": {
         console.warn("Hook de teclado indisponível:", msg.message);
-        if (hookOwner && !hookOwner.isDestroyed()) hookOwner.send("remote:hookState", false);
+        const prev = hookOwner;
+        hookOwner = null;
+        if (wantedHookOwner === prev) wantedHookOwner = null;
+        if (prev && !prev.isDestroyed()) prev.send("remote:hookState", false);
         break;
+      }
     }
   });
   proc.on("exit", (code) => {
     console.warn("Processo de controle remoto saiu com código", code);
-    child = null;
+    if (child === proc) child = null;
     probe = null;
-    onElevate?.({ type: "elevate", ok: false, error: "o processo de controle remoto saiu" });
-    onElevate = null;
+    if (onProbe) {
+      const resolveProbe = onProbe;
+      onProbe = null;
+      resolveProbe(null);
+    }
+    for (const [id, resolve] of elevatePending) {
+      resolve({ type: "elevate", id, ok: false, error: "o processo de controle remoto saiu" });
+    }
+    elevatePending.clear();
+    const prevHook = hookOwner ?? wantedHookOwner;
+    hookOwner = null;
+    wantedHookOwner = null;
+    if (prevHook && !prevHook.isDestroyed()) prevHook.send("remote:hookState", false);
     // Não reinicia no meio de uma sessão: sem injetor, sem controle.
     gate.end("error");
   });
@@ -132,7 +191,7 @@ function ensureChild(): UtilityProcess {
   return proc;
 }
 
-let onProbe: ((msg: WorkerMessage & { type: "probe" }) => void) | null = null;
+let onProbe: ((msg: (WorkerMessage & { type: "probe" }) | null) => void) | null = null;
 
 export function remoteCapabilities(): Promise<RemoteCapabilities> {
   if (probe) return probe;
@@ -239,10 +298,21 @@ const gate: RemoteGate = new RemoteGate({
   unattendedAuth,
   supportsAdmin: () => adminAuthorization() !== null,
   send: (to: string, msg: Ctl) => sendToMain("remote:send", to, msg),
-  // Com o auxiliar elevado, o comando passa antes pelo utility para manter a ordem.
-  inject: (cmd) => child?.postMessage({ type: elevatedLink ? "check" : "inject", cmd }),
-  // Síncrono, no main: um Ctrl+V que vem logo depois já encontra o texto.
-  setClipboard: (text) => clipboard.writeText(text),
+  // Com auxiliar elevado escreve direto no pipe; se houver escrita de texto na área de transferência em voo, espera ela terminar.
+  inject: (cmd) => scheduleInject(cmd),
+  // No Electron 44 `clipboard.writeText` é assíncrono: serializa na fila para o Ctrl+V seguinte só rodar depois.
+  setClipboard: (text) => {
+    const p = enqueueOsClip(async () => {
+      try {
+        await clipboard.writeText(text);
+      } catch (error) {
+        console.warn("Área de transferência remota (texto) não gravou:", error);
+      }
+    }).finally(() => {
+      if (textClipQueue === p) textClipQueue = null;
+    });
+    textClipQueue = p;
+  },
   askConsent: (req) => {
     showMainWindow();
     consentNotification(req.name);
@@ -297,38 +367,96 @@ async function elevateInput(): Promise<boolean> {
   if (elevatedLink) return true;
   if (elevating || !proc || DRY_RUN || admin.blocksInput) return false;
   elevating = true;
-  const pipe = `\\\\.\\pipe\\myscreen-input-${randomBytes(16).toString("hex")}`;
-  const server = net.createServer();
+
+  const authNonce = randomBytes(32).toString("hex");
+  const expectedNonce = Buffer.from(authNonce, "utf8");
+  const authPipe = `\\\\.\\pipe\\myscreen-input-auth-${randomBytes(16).toString("hex")}`;
+  const cmdPipe = `\\\\.\\pipe\\myscreen-input-${randomBytes(16).toString("hex")}`;
+  const pendingAuth = new Set<net.Socket>();
+  let authAccepted = false;
+  // `as`: quem atribui é o callback do handshake, e o TypeScript não vê isso no `finally`.
+  let cmdServer = null as net.Server | null;
   let socket: net.Socket | null = null;
+
+  let resolveConnected!: () => void;
   const connected = new Promise<void>((resolve) => {
-    server.on("connection", (s) => {
-      s.on("error", (error) => console.warn("Auxiliar elevado:", error.message));
-      if (socket) {
-        s.destroy();
+    resolveConnected = resolve;
+  });
+
+  const authServer = net.createServer((authSocket) => {
+    if (authAccepted || pendingAuth.size >= 4) {
+      authSocket.destroy();
+      return;
+    }
+    pendingAuth.add(authSocket);
+    authSocket.setTimeout(5_000, () => authSocket.destroy());
+    authSocket.on("error", () => authSocket.destroy());
+    authSocket.on("close", () => pendingAuth.delete(authSocket));
+
+    let received = Buffer.alloc(0);
+    authSocket.on("data", (chunk: Buffer) => {
+      if (authAccepted) {
+        authSocket.destroy();
         return;
       }
-      socket = s;
-      resolve();
+      received = Buffer.concat([received, chunk]);
+      if (received.length > expectedNonce.length) {
+        authSocket.destroy();
+        return;
+      }
+      if (received.length < expectedNonce.length) return;
+      if (!timingSafeEqual(received, expectedNonce)) {
+        authSocket.destroy();
+        return;
+      }
+      authAccepted = true;
+      authSocket.setTimeout(0);
+      authServer.close();
+      for (const other of pendingAuth) {
+        if (other !== authSocket) other.destroy();
+      }
+      // Só abre o pipe de comandos depois que o auxiliar provou o nonce.
+      const server = net.createServer((s) => {
+        s.on("error", (error) => console.warn("Auxiliar elevado:", error.message));
+        if (socket) {
+          s.destroy();
+          return;
+        }
+        socket = s;
+        server.close();
+        resolveConnected();
+      });
+      cmdServer = server;
+      server.once("error", (error) => {
+        console.warn("Auxiliar elevado (pipe de comandos):", error);
+        authSocket.destroy();
+        resolveConnected();
+      });
+      server.listen(cmdPipe, () => {
+        authSocket.end(`${cmdPipe}\n`, "utf8");
+      });
     });
   });
+
   // O UAC só aparece na frente se uma janela nossa estiver na frente.
   const win = getMainWindow();
   const wasHidden = win !== null && !win.isVisible();
   const wasMinimized = win !== null && win.isMinimized();
   try {
     await new Promise<void>((resolve, reject) => {
-      server.once("error", reject);
-      server.listen(pipe, resolve);
+      authServer.once("error", reject);
+      authServer.listen(authPipe, resolve);
     });
     showMainWindow();
     const main = getMainWindow();
-    const hwnd = main ? Number(main.getNativeWindowHandle().readBigInt64LE(0)) : 0;
+    const hwnd = main ? hwndOf(main) : 0;
     const args = [
       ...(process.defaultApp ? [`"${app.getAppPath()}"`] : []),
-      `${HELPER_FLAG}${pipe}`,
+      `${HELPER_FLAG}${authPipe}`,
       `${PARENT_FLAG}${process.pid}`,
+      `${AUTH_FLAG}${authNonce}`,
     ].join(" ");
-    if (!await launchElevated(process.execPath, args, hwnd)) return false;
+    if (!(await launchElevated(process.execPath, args, hwnd))) return false;
     await Promise.race([connected, new Promise((resolve) => setTimeout(resolve, 15000))]);
     if (!socket) {
       console.warn("Auxiliar elevado: não conectou ao pipe.");
@@ -340,7 +468,9 @@ async function elevateInput(): Promise<boolean> {
     console.warn("Auxiliar elevado:", error);
     return false;
   } finally {
-    server.close();
+    authServer.close();
+    cmdServer?.close();
+    for (const s of pendingAuth) s.destroy();
     elevating = false;
     // A janela volta para onde estava: quem controla segue no que estava fazendo.
     if (win && !win.isDestroyed()) {
@@ -351,9 +481,12 @@ async function elevateInput(): Promise<boolean> {
 }
 
 async function launchElevated(exe: string, args: string, hwnd: number, wait = false): Promise<boolean> {
-  if (!child || DRY_RUN || onElevate) return false;
-  const reply = new Promise<WorkerMessage & { type: "elevate" }>((resolve) => { onElevate = resolve; });
-  child.postMessage({ type: "elevate", exe, args, hwnd, wait });
+  if (!child || DRY_RUN) return false;
+  const id = ++elevateSeq;
+  const reply = new Promise<WorkerMessage & { type: "elevate" }>((resolve) => {
+    elevatePending.set(id, resolve);
+  });
+  child.postMessage({ type: "elevate", id, exe, args, hwnd, wait });
   const result = await reply;
   if (result.error) throw new Error(result.error);
   return result.ok;
@@ -449,8 +582,24 @@ export function shutdownRemote(): void {
   gate.end("left");
   elevatedLink?.destroy();
   elevatedLink = null;
-  child?.kill();
+  const proc = child;
   child = null;
+  if (!proc) return;
+  try {
+    proc.postMessage({ type: "shutdown" });
+  } catch {
+    proc.kill();
+    return;
+  }
+  const timer = setTimeout(() => {
+    try {
+      proc.kill();
+    } catch {
+      // processo já saiu
+    }
+  }, 400);
+  timer.unref();
+  proc.once("exit", () => clearTimeout(timer));
 }
 
 // ---------------------------------------------------------------- IPC e gatilhos
@@ -521,12 +670,12 @@ export function registerRemote(): void {
   // Lado controlado: imagem/arquivos que quem controla copiou. Só entram da
   // sessão ativa, sem pausa; a resposta volta a quem controla pelo rc.ctl.
   on("remote:deliverClip", (_e, peer, raw) => {
-    if (admin.blocksInput) return;
     const from = asPeer(peer);
     const v = asObject(raw, "clip");
     const sessionId = v.sessionId;
     const clipId = v.clipId;
     if (!isId(sessionId) || !isId(clipId)) return;
+    if (admin.blocksInput) return gate.clipResult(sessionId, clipId, false);
     const kind = v.kind === "image" ? "image" : v.kind === "files" ? "files" : null;
     const files = Array.isArray(v.files) ? v.files : [];
     if (!kind || files.length === 0 || files.length > MAX_CLIP_FILES) return gate.clipResult(sessionId, clipId, false);
@@ -539,14 +688,20 @@ export function registerRemote(): void {
       parsed.push({ name: asString(o.name ?? "", "name", 260), bytes: o.bytes });
     }
     if (total > MAX_CLIP_FILES_BYTES || !gate.acceptsClip(from, sessionId)) return gate.clipResult(sessionId, clipId, false);
-    const write = kind === "image" ? writeClipboardImage(parsed[0].bytes) : writeClipboardFiles(parsed);
-    void write.then(
-      () => gate.clipResult(sessionId, clipId, true),
-      (error: unknown) => {
+    void enqueueOsClip(async () => {
+      if (admin.blocksInput || !gate.acceptsClip(from, sessionId)) {
+        gate.clipResult(sessionId, clipId, false);
+        return;
+      }
+      try {
+        if (kind === "image") await writeClipboardImage(parsed[0].bytes);
+        else await writeClipboardFiles(parsed, powershellPath);
+        gate.clipResult(sessionId, clipId, true);
+      } catch (error) {
         console.warn("Área de transferência remota não gravou:", error);
         gate.clipResult(sessionId, clipId, false);
-      },
-    );
+      }
+    });
   });
 
   // Hook de teclado de quem controla: ligado enquanto a tela remota está focada.
@@ -554,41 +709,62 @@ export function registerRemote(): void {
 
   onSharingChanged(() => gate.shareChanged());
   screen.on("display-removed", () => gate.shareChanged());
+  screen.on("display-metrics-changed", () => gate.shareChanged());
+  screen.on("display-added", () => gate.shareChanged());
   powerMonitor.on("lock-screen", () => gate.end("locked"));
   powerMonitor.on("suspend", () => gate.end("locked"));
 }
 
 let hookOwner: Electron.WebContents | null = null;
+let wantedHookOwner: Electron.WebContents | null = null;
 /** Janelas que já têm o "destroyed" ligado: um listener por janela, não por foco. */
 const hookWatched = new WeakSet<Electron.WebContents>();
 
 async function captureKeys(sender: Electron.WebContents, on: boolean): Promise<void> {
   if (on) {
-    const caps = await remoteCapabilities();
-    if (!caps.available || !child) {
-      sender.send("remote:hookState", false);
-      return;
-    }
-    hookOwner = sender;
+    wantedHookOwner = sender;
     if (!hookWatched.has(sender)) {
       hookWatched.add(sender);
       sender.once("destroyed", () => {
+        if (wantedHookOwner === sender) wantedHookOwner = null;
         if (hookOwner === sender) {
           hookOwner = null;
           child?.postMessage({ type: "hook", on: false });
         }
       });
     }
-  } else if (hookOwner !== sender) {
+    const caps = await remoteCapabilities();
+    if (wantedHookOwner !== sender || sender.isDestroyed()) return;
+    if (!caps.available || !child) {
+      wantedHookOwner = null;
+      sender.send("remote:hookState", false);
+      return;
+    }
+    hookOwner = sender;
+    child.postMessage({ type: "hook", on: true });
+    sender.send("remote:hookState", true);
     return;
   }
-  child?.postMessage({ type: "hook", on });
-  sender.send("remote:hookState", on);
-  if (!on) hookOwner = null;
+  const wasWanted = wantedHookOwner === sender;
+  const wasOwner = hookOwner === sender;
+  if (wasWanted) wantedHookOwner = null;
+  if (wasOwner) {
+    hookOwner = null;
+    child?.postMessage({ type: "hook", on: false });
+  }
+  if ((wasOwner || wasWanted) && !sender.isDestroyed()) sender.send("remote:hookState", false);
 }
 
 /** A janela principal recarregou ou caiu: quem mandava o input sumiu. */
 export function watchMainWindow(win: BrowserWindow): void {
-  win.webContents.on("render-process-gone", () => gate.end("left"));
-  win.webContents.on("did-start-loading", () => gate.end("left"));
+  const reset = () => {
+    gate.end("left");
+    if (hookOwner === win.webContents || wantedHookOwner === win.webContents) {
+      hookOwner = null;
+      wantedHookOwner = null;
+      child?.postMessage({ type: "hook", on: false });
+    }
+  };
+  win.webContents.on("render-process-gone", reset);
+  win.webContents.on("did-start-loading", reset);
 }

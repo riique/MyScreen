@@ -43,8 +43,10 @@ export function useRecording({
     const engine = engineRef.current;
     if (!engine || targets.length === 0) return;
     setError(null);
-    say(`🔴 ${announce.current.myName} começou a gravar: ${targets.map((t) => t.label).join(", ")}.`);
-    void engine.start(targets, audio);
+    void engine.start(targets, audio).then((started) => {
+      if (started.length === 0 || engineRef.current !== engine) return;
+      say(`🔴 ${announce.current.myName} começou a gravar: ${started.map((t) => t.label).join(", ")}.`);
+    });
   }, []);
 
   const stop = useCallback(async (key: string) => {

@@ -27,11 +27,12 @@ import { consumeHiddenStart } from "./windowState";
  * Uma instância só: abrir um `myscreen://room/<id>` com o app aberto foca a
  * janela existente e leva a ela o link.
  *
- * O X da janela não fecha o app: esconde a janela e o MyScreen segue nos ícones
- * ocultos da bandeja. Sair de verdade é pelo "Sair" do menu da bandeja.
+ * Fora de uma chamada, o X fecha o app de verdade. Numa chamada ele só esconde a
+ * janela, e o MyScreen segue nos ícones ocultos da bandeja: fechar sem querer
+ * não pode derrubar ninguém. Para sair dali, o "Sair" do menu da bandeja.
  */
 
-/** Saída de verdade em curso (menu da bandeja, atualização, desligar o PC). */
+/** Saída de verdade em curso (o X fora da chamada, menu da bandeja, atualização, desligar o PC). */
 let quitting = false;
 
 /** Quedas da interface neste intervalo: acima do limite, para de recarregar sozinho. */
@@ -99,7 +100,7 @@ const inputHelper = inputHelperArgs(process.argv);
 
 if (inputHelper) {
   // Auxiliar elevado do controle remoto (ver inputHelper.ts): não é o app.
-  runInputHelper(inputHelper.pipe, inputHelper.parentPid);
+  runInputHelper(inputHelper.pipe, inputHelper.parentPid, inputHelper.nonce);
 } else if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
@@ -139,6 +140,10 @@ if (inputHelper) {
     win.on("close", (event) => {
       if (quitting) return;
       event.preventDefault();
+      if (!getRoomState().inRoom) {
+        app.quit();
+        return;
+      }
       win.hide();
       hintTray();
     });

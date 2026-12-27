@@ -4,6 +4,7 @@ import type { SystemAudioPrefs } from "@/components/capture/capturePrefs";
 import { CheckCell } from "@/components/sheet";
 import { SYSTEM_SOUND } from "@/lib/device";
 import { cn } from "@/lib/utils";
+import { isWindowVisible } from "@/lib/windowVisible";
 
 const SOUND = SYSTEM_SOUND[0].toUpperCase() + SYSTEM_SOUND.slice(1);
 
@@ -24,18 +25,44 @@ export function SystemAudioControl({
   onPausedChange: (paused: boolean) => void;
 }) {
   const [open, setOpen] = useState(false);
-  const [level, setLevel] = useState(0);
   const [agcDb, setAgcDb] = useState(0);
   const ref = useRef<HTMLDivElement>(null);
+  const dockBarRef = useRef<HTMLSpanElement>(null);
+  const popBarRef = useRef<HTMLDivElement>(null);
+  const popMeterRef = useRef<HTMLDivElement>(null);
+  const openRef = useRef(open);
+  openRef.current = open;
+  const pausedRef = useRef(paused);
+  pausedRef.current = paused;
+  const lastPctRef = useRef(0);
 
   useEffect(
     () =>
       window.myscreen.audio.onLevel((l) => {
-        setLevel(l.level);
-        setAgcDb(l.agcDb);
+        const pct = Math.round(Math.sqrt(Math.min(1, Math.max(0, l.level))) * 100);
+        lastPctRef.current = pct;
+        if (pausedRef.current || !isWindowVisible()) return;
+        const w = `${pct}%`;
+        if (dockBarRef.current) dockBarRef.current.style.width = w;
+        if (openRef.current) {
+          if (popBarRef.current) popBarRef.current.style.width = w;
+          popMeterRef.current?.setAttribute("aria-valuenow", String(pct));
+          const roundedDb = Math.round(l.agcDb) || 0;
+          setAgcDb((prev) => (prev === roundedDb ? prev : roundedDb));
+        }
       }),
     [],
   );
+
+  useEffect(() => {
+    const pct = paused ? 0 : lastPctRef.current;
+    const w = `${pct}%`;
+    if (dockBarRef.current) dockBarRef.current.style.width = w;
+    if (open) {
+      if (popBarRef.current) popBarRef.current.style.width = w;
+      popMeterRef.current?.setAttribute("aria-valuenow", String(pct));
+    }
+  }, [paused, open]);
 
   useEffect(() => {
     if (!open) return;
@@ -53,7 +80,6 @@ export function SystemAudioControl({
     };
   }, [open]);
 
-  const meter = `${Math.round(Math.sqrt(Math.min(1, Math.max(0, level))) * 100)}%`;
   const label = paused ? `${SOUND} pausado` : SOUND;
 
   return (
@@ -71,7 +97,7 @@ export function SystemAudioControl({
       >
         {paused ? <VolumeX size={18} strokeWidth={1.75} aria-hidden /> : <Volume2 size={18} strokeWidth={1.75} aria-hidden />}
         <span aria-hidden className="h-1.5 w-8 overflow-hidden rounded-full bg-[#2e3035]">
-          <span className="block h-full bg-[#4ade95] transition-[width] duration-100" style={{ width: paused ? 0 : meter }} />
+          <span ref={dockBarRef} className="block h-full bg-[#4ade95] transition-[width] duration-100" style={{ width: "0%" }} />
         </span>
       </button>
 
@@ -99,8 +125,15 @@ export function SystemAudioControl({
                 {prefs.normalize ? `normalização ${agcDb >= 0 ? "+" : ""}${agcDb.toFixed(0)} dB` : "sem normalização"}
               </span>
             </div>
-            <div className="mt-2 h-2 w-full border border-rule bg-band" role="meter" aria-label={`Nível do ${SYSTEM_SOUND}`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={paused ? 0 : Math.round(Math.sqrt(level) * 100)}>
-              <div className="h-full bg-signal transition-[width] duration-100" style={{ width: paused ? 0 : meter }} />
+            <div
+              ref={popMeterRef}
+              className="mt-2 h-2 w-full border border-rule bg-band"
+              role="meter"
+              aria-label={`Nível do ${SYSTEM_SOUND}`}
+              aria-valuemin={0}
+              aria-valuemax={100}
+            >
+              <div ref={popBarRef} className="h-full bg-signal transition-[width] duration-100" style={{ width: "0%" }} />
             </div>
           </div>
           <div className="border-t border-rule">

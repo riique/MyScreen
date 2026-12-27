@@ -125,15 +125,19 @@ export function TrackStatsDropdown({ trackRef, open, onClose }: TrackStatsDropdo
 
   const reference = isTrackReference(trackRef) ? trackRef : null;
   const track = reference?.publication?.track;
+  const participant = reference?.participant;
+  const publicationRef = useRef(reference?.publication);
+  publicationRef.current = reference?.publication;
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
   useEffect(() => {
-    if (!open || !reference || !track) return;
+    if (!open || !participant || !track) return;
 
     // Capturados antes do closure: a letra estreita o tipo de `track` e
     // `participant` aqui, e a inferência não atravessa a função async.
     const activeTrack = track;
-    const participant = reference.participant;
-    const connectionQuality = participant.connectionQuality;
+    const activeParticipant = participant;
 
     prevBytes.current = null;
     prevFrames.current = null;
@@ -152,8 +156,12 @@ export function TrackStatsDropdown({ trackRef, open, onClose }: TrackStatsDropdo
           receiver === undefined && hasSenderStats(activeTrack)
             ? await activeTrack.getSenderStats()
             : undefined;
-        const sender = Array.isArray(senderResult) ? senderResult[0] : senderResult;
-        if (cancelled || (!receiver && !sender)) return;
+        const senders = Array.isArray(senderResult)
+          ? senderResult
+          : senderResult
+            ? [senderResult]
+            : [];
+        if (cancelled || (!receiver && senders.length === 0)) return;
 
         const next: StatsData = { ...INITIAL_STATS };
         const dimensions = isLocalTrack(activeTrack) ? activeTrack.dimensions : undefined;
@@ -198,26 +206,78 @@ export function TrackStatsDropdown({ trackRef, open, onClose }: TrackStatsDropdo
           }
         }
 
-        if (sender?.type === "video") {
-          if (typeof sender.framesPerSecond === "number" && sender.framesPerSecond > 0) {
-            next.fps = Math.round(sender.framesPerSecond);
+        let totalSenderBytes: number | undefined;
+        let senderTimestamp: number | undefined;
+        if (senders.length > 0) {
+          const videoSenders = senders.filter((s): s is VideoSenderStats => s.type === "video");
+          const activeVideo = videoSenders.filter(
+            (s) => (s.frameWidth > 0 && s.frameHeight > 0) || s.framesPerSecond > 0,
+          );
+          const candidates = activeVideo.length > 0 ? activeVideo : videoSenders;
+          const primaryVideo = candidates.reduce<VideoSenderStats | undefined>((best, cur) => {
+            if (!best) return cur;
+            const bestArea = (best.frameWidth || 0) * (best.frameHeight || 0);
+            const curArea = (cur.frameWidth || 0) * (cur.frameHeight || 0);
+            if (curArea !== bestArea) return curArea > bestArea ? cur : best;
+            return (cur.framesPerSecond || 0) > (best.framesPerSecond || 0) ? cur : best;
+          }, undefined);
+
+          if (primaryVideo) {
+            if (typeof primaryVideo.framesPerSecond === "number" && primaryVideo.framesPerSecond > 0) {
+              next.fps = Math.round(primaryVideo.framesPerSecond);
+            }
+            if (primaryVideo.frameWidth && primaryVideo.frameHeight) {
+              next.resolution = `${primaryVideo.frameWidth} × ${primaryVideo.frameHeight}`;
+            }
           }
-          if (sender.frameWidth && sender.frameHeight) {
-            next.resolution = `${sender.frameWidth} × ${sender.frameHeight}`;
+
+          let lostSum = 0;
+          let hasLost = false;
+          for (const s of senders) {
+            if (typeof s.bytesSent === "number") {
+              totalSenderBytes = (totalSenderBytes ?? 0) + s.bytesSent;
+            }
+            if (typeof s.timestamp === "number" && (senderTimestamp === undefined || s.timestamp > senderTimestamp)) {
+              senderTimestamp = s.timestamp;
+            }
+            if (typeof s.packetsLost === "number") {
+              lostSum += s.packetsLost;
+              hasLost = true;
+            }
           }
-          if (typeof sender.packetsLost === "number") next.packetsLost = sender.packetsLost;
-          if (typeof sender.jitter === "number") next.jitterMs = Math.round(sender.jitter * 1000);
+          if (hasLost) next.packetsLost = lostSum;
+
+          const refSender = primaryVideo ?? senders[0];
+          const jitterVal =
+            typeof refSender?.jitter === "number"
+              ? refSender.jitter
+              : senders.find((s) => typeof s.jitter === "number")?.jitter;
+          if (typeof jitterVal === "number") next.jitterMs = Math.round(jitterVal * 1000);
           // RTT só existe no lado transmissor. No receptor ele simplesmente não
           // existe — daí o `n/d`, e não um zero.
-          if (typeof sender.roundTripTime === "number") {
-            next.latencyMs = Math.round(sender.roundTripTime * 1000);
+          const rttVal =
+            typeof refSender?.roundTripTime === "number"
+              ? refSender.roundTripTime
+              : senders.find((s) => typeof s.roundTripTime === "number")?.roundTripTime;
+          if (typeof rttVal === "number") {
+            next.latencyMs = Math.round(rttVal * 1000);
           }
+
+          if (isLocalTrack(activeTrack) && activeTrack.codec) {
+            next.codec = activeTrack.codec.toUpperCase();
+          } else if (typeof publicationRef.current?.mimeType === "string" && publicationRef.current.mimeType) {
+            next.codec = publicationRef.current.mimeType.replace(/^(video|audio)\//i, "").toUpperCase();
+          }
+        }
+
+        if (next.codec === "--" && typeof publicationRef.current?.mimeType === "string" && publicationRef.current.mimeType) {
+          next.codec = publicationRef.current.mimeType.replace(/^(video|audio)\//i, "").toUpperCase();
         }
 
         // Bitrate é delta de bytes por tempo. Contador absoluto não é taxa, e
         // mostrar bytes acumulados como "kbps" é o erro clássico deste painel.
-        const byteCounter = receiver?.bytesReceived ?? sender?.bytesSent;
-        const statTimestamp = receiver?.timestamp ?? sender?.timestamp;
+        const byteCounter = receiver?.bytesReceived ?? totalSenderBytes;
+        const statTimestamp = receiver?.timestamp ?? senderTimestamp;
         const prevByteSample = prevBytes.current;
         if (typeof byteCounter === "number" && typeof statTimestamp === "number") {
           if (prevByteSample && statTimestamp > prevByteSample.timestamp) {
@@ -239,7 +299,7 @@ export function TrackStatsDropdown({ trackRef, open, onClose }: TrackStatsDropdo
         if (next.resolution === "--" && dimensions?.width && dimensions?.height) {
           next.resolution = `${dimensions.width} × ${dimensions.height}`;
         }
-        next.quality = toQualityTone(connectionQuality);
+        next.quality = toQualityTone(activeParticipant.connectionQuality);
 
         if (!cancelled) setStats(next);
       } catch (err) {
@@ -259,16 +319,16 @@ export function TrackStatsDropdown({ trackRef, open, onClose }: TrackStatsDropdo
       cancelled = true;
       clearInterval(id);
     };
-  }, [open, reference, track]);
+  }, [open, track, participant]);
 
   useEffect(() => {
     if (!open) return;
     function handleKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") onClose();
+      if (event.key === "Escape") onCloseRef.current();
     }
     document.addEventListener("keydown", handleKeyDown);
     return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [open, onClose]);
+  }, [open]);
 
   if (!open) return null;
 

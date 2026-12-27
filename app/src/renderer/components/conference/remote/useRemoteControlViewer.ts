@@ -1,5 +1,5 @@
 import { RoomEvent, type Participant, type RemoteParticipant, type Room } from "livekit-client";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { RichClipboard } from "@shared/ipc";
 import {
   AUTH_TIMEOUT_MS,
@@ -33,6 +33,16 @@ import { createUacKeyPair, decryptUacFrame, deriveUacKey } from "./uacVideoCrypt
  * aqui tem poder no PC remoto — quem decide é o processo principal de lá.
  */
 
+export interface RttStore {
+  getSnapshot(): number | null;
+  subscribe(listener: () => void): () => void;
+}
+
+/** Assina só a latência da sessão ativa sem re-renderizar o palco inteiro a cada 2 s. */
+export function useRemoteRtt(store: RttStore): number | null {
+  return useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
+}
+
 export type ViewerState =
   | { phase: "idle" }
   | { phase: "requesting"; target: string; targetSid: string; targetName: string; reqId: string }
@@ -50,8 +60,6 @@ export type ViewerState =
       why: PauseWhy | null;
       /** Um clique acabou de cair numa janela do MyScreen escondida da transmissão. */
       blocked: boolean;
-      /** Ida e volta do `ping` em ms; null até a primeira medida. */
-      rttMs: number | null;
       adminAvailable: boolean;
       adminStatus: AdminStatus | null;
       adminView: Extract<Ctl, { t: "admin-view" }> | null;
@@ -63,13 +71,15 @@ export type ClipNotice = { tone: "busy" | "ok" | "error"; text: string };
 
 export interface RemoteViewer {
   state: ViewerState;
+  /** Latência (ida e volta do `ping` em ms) isolada fora do estado principal. */
+  rtt: RttStore;
   clipNotice: ClipNotice | null;
   /**
-   * Manda ao PC controlado a imagem ou os arquivos copiados aqui. Resolve
-   * quando o outro lado confirma que já estão na área de transferência dele
-   * (ou desistiu): só então um Ctrl+V cola o conteúdo novo.
+   * Manda ao PC controlado a imagem ou os arquivos copiados aqui. Resolve com
+   * `true` quando o outro lado confirma que já estão na área de transferência
+   * dele (ou `false` se falhou/cancelou): só então um Ctrl+V cola o novo.
    */
-  sendClip(clip: RichClipboard): Promise<void>;
+  sendClip(clip: RichClipboard): Promise<boolean>;
   notice: string | null;
   dismissNotice(): void;
   /** Erro da última tentativa de acesso direto (exibido dentro do diálogo de senha). */
@@ -153,6 +163,25 @@ export function useRemoteControlViewer(room: Room): RemoteViewer {
   const seq = useRef(0);
   const pings = useRef(new Map<number, number>());
   const pingN = useRef(0);
+  const rttRef = useRef<number | null>(null);
+  const rttListeners = useRef(new Set<() => void>());
+  const rtt = useMemo<RttStore>(
+    () => ({
+      getSnapshot: () => rttRef.current,
+      subscribe: (listener) => {
+        rttListeners.current.add(listener);
+        return () => {
+          rttListeners.current.delete(listener);
+        };
+      },
+    }),
+    [],
+  );
+  const setRtt = useCallback((next: number | null) => {
+    if (rttRef.current === next) return;
+    rttRef.current = next;
+    for (const listener of rttListeners.current) listener();
+  }, []);
   const blockedTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const pointerListeners = useRef(new Set<(p: PeerPointer) => void>());
   const onPeerPointer = useCallback((fn: (p: PeerPointer) => void) => {
@@ -164,8 +193,25 @@ export function useRemoteControlViewer(room: Room): RemoteViewer {
   useEffect(() => () => clearTimeout(blockedTimer.current), []);
   const [clipNotice, setClipNotice] = useState<ClipNotice | null>(null);
   const clipTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const clipWaits = useRef(new Map<string, (ok: boolean) => void>());
-  useEffect(() => () => clearTimeout(clipTimer.current), []);
+  const clipWaits = useRef(new Map<string, { resolve: (ok: boolean) => void; timer: ReturnType<typeof setTimeout> }>());
+  const settleClip = useCallback((clipId: string, ok: boolean) => {
+    const wait = clipWaits.current.get(clipId);
+    if (!wait) return;
+    clipWaits.current.delete(clipId);
+    clearTimeout(wait.timer);
+    wait.resolve(ok);
+  }, []);
+  useEffect(
+    () => () => {
+      clearTimeout(clipTimer.current);
+      for (const { resolve, timer } of clipWaits.current.values()) {
+        clearTimeout(timer);
+        resolve(false);
+      }
+      clipWaits.current.clear();
+    },
+    [],
+  );
   const showClip = useCallback((notice: ClipNotice | null) => {
     clearTimeout(clipTimer.current);
     setClipNotice(notice);
@@ -197,24 +243,24 @@ export function useRemoteControlViewer(room: Room): RemoteViewer {
   );
 
   const sendClip = useCallback(
-    async (clip: RichClipboard) => {
+    async (clip: RichClipboard): Promise<boolean> => {
       const s = stateRef.current;
-      if (s.phase !== "active" || (s.adminView && s.adminView.desktop !== "normal")) return;
+      if (s.phase !== "active" || (s.adminView && s.adminView.desktop !== "normal")) return false;
       if (clip.kind === "unsupported") {
         showClip({ tone: "error", text: clip.message });
-        return;
+        return false;
       }
-      if (clip.kind !== "image" && clip.kind !== "files") return;
+      if (clip.kind !== "image" && clip.kind !== "files") return false;
       const files = clip.kind === "image" ? [{ name: clip.name, bytes: clip.bytes }] : clip.files;
       const what =
         clip.kind === "image" ? "a imagem" : files.length === 1 ? `"${files[0].name}"` : `${files.length} arquivos`;
       const clipId = randomId();
       showClip({ tone: "busy", text: `Levando ${what} para a área de transferência de ${s.targetName}…` });
       const ack = new Promise<boolean>((resolve) => {
-        clipWaits.current.set(clipId, resolve);
-        setTimeout(() => {
+        const timer = setTimeout(() => {
           if (clipWaits.current.delete(clipId)) resolve(false);
         }, CLIP_ACK_TIMEOUT_MS);
+        clipWaits.current.set(clipId, { resolve, timer });
       });
       try {
         for (const [index, file] of files.entries()) {
@@ -234,18 +280,20 @@ export function useRemoteControlViewer(room: Room): RemoteViewer {
         }
       } catch (error) {
         console.warn("Área de transferência não saiu:", error);
-        clipWaits.current.get(clipId)?.(false);
-        clipWaits.current.delete(clipId);
+        settleClip(clipId, false);
       }
       const ok = await ack;
+      const cur = stateRef.current;
+      if (cur.phase !== "active" || cur.sessionId !== s.sessionId) return false;
       const skipped = clip.kind === "files" && clip.skippedFolders > 0 ? " (pastas ficaram de fora)" : "";
       showClip(
         ok
           ? { tone: "ok", text: `Pronto: Ctrl+V cola ${what} do lado de ${s.targetName}${skipped}.` }
           : { tone: "error", text: `Não foi possível levar ${what} para o aparelho de ${s.targetName}.` },
       );
+      return ok;
     },
-    [room, showClip],
+    [room, showClip, settleClip],
   );
 
   const request = useCallback(
@@ -328,6 +376,7 @@ export function useRemoteControlViewer(room: Room): RemoteViewer {
           setAuthError(null);
           seq.current = 0;
           pings.current.clear();
+          setRtt(null);
           setState({
             phase: "active",
             target: s.target,
@@ -340,7 +389,6 @@ export function useRemoteControlViewer(room: Room): RemoteViewer {
             paused: false,
             why: null,
             blocked: false,
-            rttMs: null,
             adminAvailable: msg.admin === true,
             adminStatus: null,
             adminView: null,
@@ -393,7 +441,7 @@ export function useRemoteControlViewer(room: Room): RemoteViewer {
               adminFeed.current = {
                 sessionId: msg.sessionId,
                 generation: msg.generation,
-                key: deriveUacKey(approval.privateKey, msg.publicKey).catch(() => null),
+                key: deriveUacKey(approval.privateKey, msg.publicKey, msg.sessionId).catch(() => null),
               };
             }
           }
@@ -416,9 +464,7 @@ export function useRemoteControlViewer(room: Room): RemoteViewer {
         }
         case "clip": {
           if (s.phase !== "active" || msg.sessionId !== s.sessionId) return;
-          const resolve = clipWaits.current.get(msg.clipId);
-          clipWaits.current.delete(msg.clipId);
-          resolve?.(msg.ok);
+          settleClip(msg.clipId, msg.ok);
           break;
         }
         case "pong": {
@@ -426,8 +472,7 @@ export function useRemoteControlViewer(room: Room): RemoteViewer {
           const sent = pings.current.get(msg.n);
           if (sent === undefined) return;
           pings.current.delete(msg.n);
-          const rtt = Math.round(performance.now() - sent);
-          setState((cur) => (cur.phase === "active" && cur.sessionId === s.sessionId ? { ...cur, rttMs: rtt } : cur));
+          setRtt(Math.round(performance.now() - sent));
           break;
         }
         default:
@@ -460,34 +505,60 @@ export function useRemoteControlViewer(room: Room): RemoteViewer {
       .on(RoomEvent.Reconnecting, onReconnecting);
     room.registerByteStreamHandler(TOPIC_UAC_FRAME, (reader, info) => {
       void (async () => {
-        const s = stateRef.current;
-        const feed = adminFeed.current;
-        const attrs = reader.info.attributes;
-        if (s.phase !== "active" || !feed || s.target !== info.identity ||
+        let drained = false;
+        try {
+          const s = stateRef.current;
+          const feed = adminFeed.current;
+          const attrs = reader.info.attributes;
+          if (
+            s.phase !== "active" ||
+            !feed ||
+            s.target !== info.identity ||
             room.remoteParticipants.get(info.identity)?.sid !== s.targetSid ||
-            s.sessionId !== feed.sessionId || attrs?.session !== feed.sessionId ||
-            attrs.generation !== String(feed.generation)) return;
-        const chunks: Uint8Array[] = [];
-        let size = 0;
-        for await (const chunk of reader) {
-          size += chunk.byteLength;
-          if (size > MAX_UAC_FRAME_BYTES || adminFeed.current !== feed) return;
-          chunks.push(chunk);
+            s.sessionId !== feed.sessionId ||
+            attrs?.session !== feed.sessionId ||
+            attrs.generation !== String(feed.generation)
+          ) {
+            return;
+          }
+          const chunks: Uint8Array[] = [];
+          let size = 0;
+          for await (const chunk of reader) {
+            size += chunk.byteLength;
+            if (size > MAX_UAC_FRAME_BYTES || adminFeed.current !== feed) return;
+            chunks.push(chunk);
+          }
+          drained = true;
+          const key = await feed.key;
+          if (!key || size < 28 || adminFeed.current !== feed) return;
+          const bytes = new Uint8Array(size);
+          let offset = 0;
+          for (const chunk of chunks) {
+            bytes.set(chunk, offset);
+            offset += chunk.byteLength;
+          }
+          const plain = await decryptUacFrame(key, feed.sessionId, feed.generation, bytes);
+          if (adminFeed.current !== feed) return;
+          const adminImage = new Blob([plain], { type: "image/jpeg" });
+          setState((cur) =>
+            cur.phase === "active" &&
+            cur.sessionId === feed.sessionId &&
+            cur.adminView?.desktop === "prompt" &&
+            cur.adminView.generation === feed.generation
+              ? { ...cur, adminImage }
+              : cur,
+          );
+        } finally {
+          if (!drained) {
+            try {
+              for await (const _ of reader) {
+                // esvazia o stream para liberar o buffer do LiveKit em retornos antecipados
+              }
+            } catch {
+              // stream já encerrado ou abortado
+            }
+          }
         }
-        const key = await feed.key;
-        if (!key || size < 28 || adminFeed.current !== feed) return;
-        const bytes = new Uint8Array(size);
-        let offset = 0;
-        for (const chunk of chunks) {
-          bytes.set(chunk, offset);
-          offset += chunk.byteLength;
-        }
-        const plain = await decryptUacFrame(key, feed.sessionId, feed.generation, bytes);
-        if (adminFeed.current !== feed) return;
-        const adminImage = new Blob([plain], { type: "image/jpeg" });
-        setState((cur) => cur.phase === "active" && cur.sessionId === feed.sessionId &&
-          cur.adminView?.desktop === "prompt" && cur.adminView.generation === feed.generation
-          ? { ...cur, adminImage } : cur);
       })().catch(() => {});
     });
     return () => {
@@ -497,7 +568,7 @@ export function useRemoteControlViewer(room: Room): RemoteViewer {
         .off(RoomEvent.ParticipantDisconnected, onGone)
         .off(RoomEvent.Reconnecting, onReconnecting);
     };
-  }, [room]);
+  }, [room, sendCtl, setRtt, settleClip]);
 
   // O pedido expira do outro lado; se a resposta se perder, desiste aqui também.
   const requestKey = state.phase === "requesting" || state.phase === "authenticating" ? state.reqId : null;
@@ -547,10 +618,14 @@ export function useRemoteControlViewer(room: Room): RemoteViewer {
     if (sessionKey) return;
     adminKey.current = null;
     adminFeed.current = null;
-    for (const resolve of clipWaits.current.values()) resolve(false);
+    setRtt(null);
+    for (const { resolve, timer } of clipWaits.current.values()) {
+      clearTimeout(timer);
+      resolve(false);
+    }
     clipWaits.current.clear();
     showClip(null);
-  }, [sessionKey, showClip]);
+  }, [sessionKey, showClip, setRtt]);
 
   const requestAdmin = useCallback(() => {
     const s = stateRef.current;
@@ -558,12 +633,40 @@ export function useRemoteControlViewer(room: Room): RemoteViewer {
     const approval: NonNullable<typeof adminKey.current> = { sessionId: s.sessionId };
     adminKey.current = approval;
     setNotice(null);
-    void createUacKeyPair().then(({ publicKey, privateKey }) => {
-      const current = stateRef.current;
-      if (adminKey.current !== approval || current.phase !== "active" || current.sessionId !== s.sessionId || current.paused) return;
-      approval.privateKey = privateKey;
-      sendCtl(s.target, { t: "admin-request", sessionId: s.sessionId, publicKey });
-    }).catch(() => setNotice("Não foi possível iniciar o acesso administrativo."));
+    const prevStatus = s.adminStatus;
+    stateRef.current = { ...s, adminStatus: "waiting" };
+    setState((cur) =>
+      cur.phase === "active" && cur.sessionId === s.sessionId ? { ...cur, adminStatus: "waiting" } : cur,
+    );
+    void createUacKeyPair()
+      .then(({ publicKey, privateKey }) => {
+        const current = stateRef.current;
+        if (
+          adminKey.current !== approval ||
+          current.phase !== "active" ||
+          current.sessionId !== s.sessionId ||
+          current.paused
+        ) {
+          if (adminKey.current === approval) adminKey.current = null;
+          setState((cur) =>
+            cur.phase === "active" && cur.sessionId === s.sessionId && cur.adminStatus === "waiting"
+              ? { ...cur, adminStatus: prevStatus }
+              : cur,
+          );
+          return;
+        }
+        approval.privateKey = privateKey;
+        sendCtl(s.target, { t: "admin-request", sessionId: s.sessionId, publicKey });
+      })
+      .catch(() => {
+        if (adminKey.current === approval) adminKey.current = null;
+        setState((cur) =>
+          cur.phase === "active" && cur.sessionId === s.sessionId && cur.adminStatus === "waiting"
+            ? { ...cur, adminStatus: prevStatus }
+            : cur,
+        );
+        setNotice("Não foi possível iniciar o acesso administrativo.");
+      });
   }, [sendCtl]);
   const stopAdmin = useCallback(() => {
     const s = stateRef.current;
@@ -577,6 +680,7 @@ export function useRemoteControlViewer(room: Room): RemoteViewer {
 
   return {
     state,
+    rtt,
     clipNotice,
     sendClip,
     notice,

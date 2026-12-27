@@ -1,5 +1,7 @@
+import { createReadStream } from "node:fs";
+import { Readable } from "node:stream";
 import { NextResponse } from "next/server";
-import { readChatFile } from "@/lib/chat-store";
+import { openChatFile } from "@/lib/chat-store";
 import { enforceRateLimit } from "@/lib/rate-limit";
 import { requireRoomCaller } from "@/lib/room-auth";
 import { normalizeRoomId } from "@/lib/utils";
@@ -17,12 +19,13 @@ async function handleGet(
   const roomId = normalizeRoomId(id);
   await requireRoomCaller(req, roomId);
 
-  const found = await readChatFile(roomId, fileId);
+  const found = await openChatFile(roomId, fileId);
   if (!found) return NextResponse.json({ error: "Arquivo não está mais no servidor." }, { status: 404 });
-  return new NextResponse(new Uint8Array(found.bytes), {
+  const stream = Readable.toWeb(createReadStream(found.filePath)) as unknown as ReadableStream<Uint8Array>;
+  return new NextResponse(stream, {
     headers: {
       "Content-Type": found.meta.type,
-      "Content-Length": String(found.bytes.byteLength),
+      "Content-Length": String(found.size),
       "Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(found.meta.name)}`,
       "X-Content-Type-Options": "nosniff",
       "Cache-Control": "private, max-age=31536000, immutable",

@@ -54,26 +54,43 @@ export class VideoDemand {
   /** Publicação nova (ou assinada de novo) nasce sem pedido nenhum: reaplica. */
   refresh(key: string): void {
     const want = this.applied.get(key) === "high" ? "high" : this.current(key);
-    this.applied.set(key, want);
+    if (!this.wants.has(key) && want === "low") this.applied.delete(key);
+    else this.applied.set(key, want);
     this.apply(key, want);
+  }
+
+  /** A publicação foi embora (ou a pessoa saiu): limpa estado e timer pendente. */
+  forget(key: string): void {
+    clearTimeout(this.timers.get(key));
+    this.timers.delete(key);
+    this.wants.delete(key);
+    this.applied.delete(key);
   }
 
   dispose(): void {
     for (const t of this.timers.values()) clearTimeout(t);
     this.timers.clear();
+    this.wants.clear();
+    this.applied.clear();
   }
 
   private settle(key: string): void {
     const want = this.current(key);
     clearTimeout(this.timers.get(key));
     this.timers.delete(key);
-    if (this.applied.get(key) === want) return;
+    const hasConsumers = this.wants.has(key);
+    const before = this.applied.get(key);
+    if (before === undefined && !hasConsumers) return;
+    if (before === want) {
+      if (!hasConsumers && want === "low") this.applied.delete(key);
+      return;
+    }
     const commit = () => {
       this.timers.delete(key);
-      this.applied.set(key, want);
+      if (!this.wants.has(key) && want === "low") this.applied.delete(key);
+      else this.applied.set(key, want);
       this.apply(key, want);
     };
-    const before = this.applied.get(key);
     if (before === undefined || RANK[want] > RANK[before]) commit();
     else this.timers.set(key, setTimeout(commit, DOWNGRADE_DELAY_MS));
   }

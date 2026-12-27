@@ -77,7 +77,7 @@ import { ControlPermissionDialog } from "./remote/ControlPermission";
 import { SecureDesktop } from "./remote/SecureDesktop";
 import { ControllingLabel, TouchSurface } from "./remote/TouchSurface";
 import { useRemoteAdminHost } from "./remote/useRemoteAdminHost";
-import { ControllingPill, ControlToolbar } from "./remote/ControlToolbar";
+import { CallQuickControls, ControllingPill, ControlToolbar, type CallQuick } from "./remote/ControlToolbar";
 import { PANIC_SHORTCUT_LABEL } from "./remote/labels";
 import { useRemoteControlHost, type HostShare } from "./remote/useRemoteControlHost";
 import { useRemoteControlViewer, type RemoteViewer } from "./remote/useRemoteControlViewer";
@@ -137,7 +137,9 @@ import {
   LayoutGrid,
   LoaderCircle,
   Lock,
+  Maximize,
   Maximize2,
+  Minimize,
   Monitor,
   MicOff,
   MonitorUp,
@@ -1355,6 +1357,16 @@ export function ConferenceStage({
   useEffect(() => {
     if (touchControlling) setAwake(false);
   }, [touchControlling]);
+  /* Controlando pelo mouse, ele anda pela tela do outro o tempo todo: a doca
+     abrindo a cada movimento taparia justo o que se quer clicar. Microfone e
+     câmera vão para a barra de título (ou a aba do topo, em tela cheia), e a
+     doca só abre quando pedida lá. */
+  const mouseControlling = !MOBILE && remoteViewer.state.phase === "active";
+  const [dockAsked, setDockAsked] = useState(false);
+  useEffect(() => {
+    if (!mouseControlling) setDockAsked(false);
+  }, [mouseControlling]);
+  const dockVisible = mouseControlling ? dockAsked : awake;
   useEffect(() => {
     sleepSoon();
     return () => clearTimeout(idleTimer.current);
@@ -1707,8 +1719,20 @@ export function ConferenceStage({
   const rcTarget = remoteViewer.state.phase === "active" ? remoteViewer.state.target : null;
   const targetIsAndroid = participants.find((p) => p.identity === rcTarget)?.attributes[ATTR_OS] === "android";
 
+  // No celular a doca já ocupa a largura toda: lá a tela cheia fica no "···".
+  const fullscreenButton = canFullscreen && viewport.w >= 640;
+  const callQuick: CallQuick = {
+    isMicOn,
+    isCamOn,
+    onToggleMic: guard(toggleMic),
+    onToggleCam: guard(toggleCam),
+    dockOpen: dockAsked,
+    onToggleDock: () => setDockAsked((o) => !o),
+  };
+
   const tileProps: TileShared = {
     onShowCall: wake,
+    callQuick,
     demand,
     awake,
     stageFullscreen: callFullscreen,
@@ -1790,12 +1814,16 @@ export function ConferenceStage({
               onClick={() => setIsRecordOpen(true)}
             />
           ) : null}
-          {remoteViewer.state.phase === "active" && MOBILE ? <ControllingLabel state={remoteViewer.state} /> : null}
+          {remoteViewer.state.phase === "active" && MOBILE ? (
+            <ControllingLabel state={remoteViewer.state} rtt={remoteViewer.rtt} />
+          ) : null}
+          {mouseControlling ? <CallQuickControls {...callQuick} /> : null}
           {remoteViewer.state.phase === "active" && !MOBILE ? (
             <ControllingPill
               send={remoteViewer.send}
               android={targetIsAndroid}
               state={remoteViewer.state}
+              rtt={remoteViewer.rtt}
               textOpen={rcTextOpen}
               onToggleText={() => setRcTextOpen((v) => !v)}
               onFullscreen={() => toggleFullscreen(document.querySelector("[data-rc-controlled]"))}
@@ -1812,6 +1840,10 @@ export function ConferenceStage({
         aria-label="Chamada"
         onPointerMove={touchControlling ? undefined : wake}
         onPointerDown={touchControlling ? undefined : wake}
+        // Na captura: a tela controlada não deixa o clique subir.
+        onPointerDownCapture={(event) => {
+          if (dockAsked && !(event.target as HTMLElement).closest("[data-call-dock]")) setDockAsked(false);
+        }}
         onPointerLeave={(event) => {
           // O dedo "sai" a cada toque: quem apaga os controles é o tempo.
           if (event.pointerType === "touch") return;
@@ -1896,6 +1928,7 @@ export function ConferenceStage({
         <div
           role="toolbar"
           aria-label="Controles da chamada"
+          data-call-dock=""
           onPointerEnter={() => {
             overDock.current = true;
             clearTimeout(idleTimer.current);
@@ -1910,17 +1943,21 @@ export function ConferenceStage({
             setAwake(true);
           }}
           className={cn(
-            "absolute bottom-4 z-30 flex justify-center px-3 transition-[opacity,transform] duration-200 ease-out",
-            awake ? "opacity-100" : "pointer-events-none translate-y-2 opacity-0",
+            // Três colunas: a doca fica no meio e a tela cheia na ponta, sem uma cobrir a outra.
+            "absolute bottom-4 z-30 grid grid-cols-[1fr_auto_1fr] items-center gap-2.5 px-4 transition-[opacity,transform] duration-200 ease-out max-sm:gap-0 max-sm:px-3",
+            dockVisible ? "opacity-100" : "pointer-events-none translate-y-2 opacity-0",
           )}
           style={{ left: dockLeftW, right: rightW + dockRightW }}
+          // Fora da vista, fora do Tab também.
+          inert={mouseControlling && !dockAsked}
         >
+          <span aria-hidden />
           <MediaControls
             isMicOn={isMicOn}
             isCamOn={isCamOn}
             isScreenSharing={isScreenSharing}
             isFullscreen={callFullscreen}
-            canFullscreen={canFullscreen}
+            canFullscreen={canFullscreen && !fullscreenButton}
             onToggleMic={guard(toggleMic)}
             onToggleCam={guard(toggleCam)}
             onToggleScreenShare={() => (isScreenSharing ? void stopScreenShare() : setIsShareDialogOpen(true))}
@@ -1987,6 +2024,25 @@ export function ConferenceStage({
               </>
             }
           />
+          {fullscreenButton ? (
+            <button
+              type="button"
+              onClick={() => toggleFullscreen(callRef.current)}
+              aria-label={callFullscreen ? "Sair da tela cheia" : "Tela cheia, sem o chat"}
+              title={callFullscreen ? "Sair da tela cheia" : "Tela cheia, sem o chat"}
+              className={cn(
+                "flex size-12 items-center justify-center rounded-[10px] bg-[#1e1f22] text-[#dbdee1] transition-colors duration-150 hover:bg-[#2e3035] hover:text-white",
+                // Com miniaturas flutuando nesse canto, encosta na doca.
+                stageAvoid === "bottom-right" ? "justify-self-start" : "justify-self-end",
+              )}
+            >
+              {callFullscreen ? (
+                <Minimize size={20} strokeWidth={1.75} aria-hidden />
+              ) : (
+                <Maximize size={20} strokeWidth={1.75} aria-hidden />
+              )}
+            </button>
+          ) : null}
         </div>
       </section>
 
@@ -2575,6 +2631,8 @@ function StatsPicker({
 type TileShared = {
   /** Mostra os controles da chamada por um instante. */
   onShowCall: () => void;
+  /** Microfone, câmera e a doca, para a aba do controle remoto em tela cheia. */
+  callQuick: CallQuick;
   /** Onde cada quadro pede a qualidade do próprio vídeo. */
   demand: VideoDemand;
   /** O mouse está mexendo sobre a chamada: o nome no destaque aparece. */
@@ -3042,6 +3100,7 @@ function Tile({
   onDragTile,
   draggingKey,
   onShowCall,
+  callQuick,
 }: {
   trackRef: TrackReferenceOrPlaceholder;
   /** "stage": o destaque, ocupando a chamada; "grid": um quadro da grade; "mini": miniatura no canto. */
@@ -3431,6 +3490,7 @@ function Tile({
           ) : !secureDesktop && hasVideo && MOBILE ? (
             <TouchSurface
               state={rs}
+              rtt={remote.rtt}
               android={android}
               fullscreen={isFullscreen}
               send={remote.send}
@@ -3452,13 +3512,16 @@ function Tile({
           ) : null}
           <ControlToolbar
             state={rs}
+            rtt={remote.rtt}
+            // A doca mora na chamada: em tela cheia só deste quadro, ela não está à vista.
+            quick={ownFullscreen ? { ...callQuick, onToggleDock: undefined } : callQuick}
             clip={remote.clipNotice}
             hidden={chromeHidden}
             bar={isFullscreen && !MOBILE}
             android={android}
             textOpen={rcTextOpen}
             setTextOpen={setRcTextOpen}
-            onFullscreen={() => onToggleFullscreen(ref.current)}
+            onFullscreen={() => (stageFullscreen ? onStageFullscreen(key) : onToggleFullscreen(ref.current))}
             onStop={remote.stop}
             onAdmin={rs.adminStatus === "enabled" ? remote.stopAdmin : remote.requestAdmin}
             send={remote.send}
@@ -3474,7 +3537,7 @@ function Tile({
           className={cn(
             "pointer-events-none absolute flex max-w-[calc(100%-4.5rem)] items-center gap-1.5 bg-black/70 font-semibold text-white transition-[opacity,transform] duration-200",
             isStage
-              ? cn("bottom-4 rounded-lg py-1.5 pr-3 pl-2.5 text-[0.9375rem]", labelRight ? "right-4" : "left-4")
+              ? cn("bottom-4 rounded-lg py-1.5 pr-3 pl-2.5 text-[0.9375rem]", labelRight ? "right-4 sm:right-20" : "left-4")
               : isMini
                 ? "bottom-1.5 left-1.5 max-w-[calc(100%-3rem)] rounded px-1.5 py-px text-[0.6875rem]"
                 : "bottom-2 left-2 rounded-md px-2 py-0.5 text-[0.8125rem]",

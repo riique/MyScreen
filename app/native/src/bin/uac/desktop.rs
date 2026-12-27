@@ -1,6 +1,5 @@
-use std::io::{self, Read, Write};
+use std::io;
 use std::mem::ManuallyDrop;
-use std::os::windows::io::AsRawHandle;
 use std::ptr::null_mut;
 use std::time::{Duration, Instant};
 
@@ -25,7 +24,7 @@ use windows_sys::Win32::{
         GetTokenInformation, TokenElevationType, TokenElevationTypeFull, TokenElevationTypeLimited,
     },
     System::{
-        Pipes::PeekNamedPipe, Registry::*, RemoteDesktop::*, StationsAndDesktops::*,
+        Registry::*, RemoteDesktop::*, StationsAndDesktops::*,
         SystemInformation::GetSystemDirectoryW, Threading::*,
     },
     UI::{
@@ -35,8 +34,8 @@ use windows_sys::Win32::{
     },
 };
 
-use crate::broker::{self, wide, Handle};
-use crate::video::Capture;
+use crate::broker::{self, wide, AppPipe, Handle};
+use crate::video::{window_bounds, Capture};
 
 fn policy(name: &str, default: u32) -> Option<u32> {
     let key = wide(r"SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System");
@@ -181,6 +180,9 @@ fn system_consent_path() -> io::Result<String> {
 struct Automation {
     client: IUIAutomation,
     password: IUIAutomationCondition,
+    // Must stay LAST: Rust drops fields in declaration order, so COM interfaces
+    // are always released before CoUninitialize runs (including on ? and panic).
+    _apartment: ComApartment,
 }
 
 struct ComApartment;
@@ -191,10 +193,10 @@ impl Drop for ComApartment {
 }
 
 impl Automation {
-    fn new() -> windows::core::Result<(ComApartment, Self)> {
+    fn new() -> windows::core::Result<Self> {
         unsafe {
             CoInitializeEx(None, COINIT_MULTITHREADED).ok()?;
-            let apartment = ComApartment;
+            let _apartment = ComApartment;
             let client: IUIAutomation =
                 CoCreateInstance(&CUIAutomation8, None, CLSCTX_INPROC_SERVER)?;
             let timeouts = client.cast::<windows::Win32::UI::Accessibility::IUIAutomation2>()?;
@@ -212,7 +214,12 @@ impl Automation {
                 },
             };
             let password = client.CreatePropertyCondition(UIA_IsPasswordPropertyId, &value)?;
-            Ok((apartment, Self { client, password }))
+            drop(timeouts);
+            Ok(Self {
+                client,
+                password,
+                _apartment,
+            })
         }
     }
 
@@ -244,10 +251,11 @@ fn current_prompt(consent: &str) -> Option<Prompt> {
             return None;
         }
         let mut rect = std::mem::zeroed::<RECT>();
-        if GetWindowRect(window, &mut rect) == 0
-            || rect.right <= rect.left
-            || rect.bottom <= rect.top
-        {
+        if GetWindowRect(window, &mut rect) == 0 {
+            return None;
+        }
+        rect = window_bounds(window, rect);
+        if rect.right <= rect.left || rect.bottom <= rect.top {
             return None;
         }
         let mut password = false;
@@ -277,10 +285,12 @@ unsafe extern "system" fn find_password(window: HWND, found: isize) -> i32 {
     1
 }
 
-fn click(prompt: Prompt, x: u16, y: u16) {
+fn click(prompt: Prompt, rect: RECT, x: u16, y: u16) {
     unsafe {
         use windows_sys::Win32::Foundation::POINT;
-        let rect = prompt.rect;
+        if rect.right <= rect.left || rect.bottom <= rect.top {
+            return;
+        }
         let point = POINT {
             x: rect.left + ((rect.right - rect.left - 1) as i64 * i64::from(x) / 65535) as i32,
             y: rect.top + ((rect.bottom - rect.top - 1) as i64 * i64::from(y) / 65535) as i32,
@@ -297,12 +307,16 @@ fn click(prompt: Prompt, x: u16, y: u16) {
         if width < 2 || height < 2 {
             return;
         }
+        let dx = ((i64::from(point.x - left) * 65536 + 32768) / i64::from(width))
+            .clamp(0, 65535) as i32;
+        let dy = ((i64::from(point.y - top) * 65536 + 32768) / i64::from(height))
+            .clamp(0, 65535) as i32;
         let event = |flags| INPUT {
             r#type: INPUT_MOUSE,
             Anonymous: INPUT_0 {
                 mi: MOUSEINPUT {
-                    dx: ((i64::from(point.x - left) * 65536 + 32768) / i64::from(width)) as i32,
-                    dy: ((i64::from(point.y - top) * 65536 + 32768) / i64::from(height)) as i32,
+                    dx,
+                    dy,
                     dwFlags: flags,
                     mouseData: 0,
                     time: 0,
@@ -323,10 +337,25 @@ fn click(prompt: Prompt, x: u16, y: u16) {
     }
 }
 
-fn packet(pipe: &mut std::fs::File, header: &[u8], body: &[u8]) -> io::Result<()> {
-    pipe.write_all(&((header.len() + body.len()) as u32).to_le_bytes())?;
-    pipe.write_all(header)?;
-    pipe.write_all(body)
+const PIPE_IO_TIMEOUT: Duration = Duration::from_millis(500);
+
+fn packet(pipe: &AppPipe, header: &[u8], body: &[u8]) -> io::Result<()> {
+    let deadline = Instant::now() + PIPE_IO_TIMEOUT;
+    let total = (header.len() + body.len()) as u32;
+    let len_bytes = total.to_le_bytes();
+    if header.len() <= 12 {
+        let mut prefix = [0u8; 16];
+        prefix[..4].copy_from_slice(&len_bytes);
+        prefix[4..4 + header.len()].copy_from_slice(header);
+        pipe.write_all_timeout(&prefix[..4 + header.len()], PIPE_IO_TIMEOUT)?;
+    } else {
+        pipe.write_all_timeout(&len_bytes, PIPE_IO_TIMEOUT)?;
+        pipe.write_all_timeout(header, deadline.saturating_duration_since(Instant::now()))?;
+    }
+    if !body.is_empty() {
+        pipe.write_all_timeout(body, deadline.saturating_duration_since(Instant::now()))?;
+    }
+    Ok(())
 }
 
 pub fn run(parent_pid: u32, nonce: &str) -> io::Result<()> {
@@ -336,12 +365,15 @@ pub fn run(parent_pid: u32, nonce: &str) -> io::Result<()> {
         return Err(io::Error::from(io::ErrorKind::PermissionDenied));
     }
     unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
-    let mut pipe = broker::open_app(parent_pid, nonce)?;
-    packet(&mut pipe, &[3], nonce.as_bytes())?;
+    let pipe = broker::open_app(parent_pid, nonce)?;
+    packet(&pipe, &[3], nonce.as_bytes())?;
     let consent = system_consent_path()?;
+    // Declared before `automation` so `automation` (and its COM apartment)
+    // always drops before the attached desktop handle closes.
     let mut attached = None;
-    let mut automation = None;
-    let mut apartment = None;
+    let mut automation: Option<Automation> = None;
+    let mut retry_automation = Instant::now();
+    let mut automation_backoff = Duration::from_millis(500);
     let mut prompt: Option<Prompt> = None;
     let mut generation = 0u32;
     let mut state = 255u8;
@@ -372,9 +404,16 @@ pub fn run(parent_pid: u32, nonce: &str) -> io::Result<()> {
                 input.filter(|(desktop, _)| unsafe { SetThreadDesktop(desktop.0) } != 0)
             {
                 attached = Some(desktop);
-                if let Ok((com, client)) = Automation::new() {
-                    apartment = Some(com);
-                    automation = Some(client);
+                retry_automation = now;
+                automation_backoff = Duration::from_millis(500);
+            }
+        }
+        if attached.is_some() && automation.is_none() && now >= retry_automation {
+            match Automation::new() {
+                Ok(client) => automation = Some(client),
+                Err(_) => {
+                    retry_automation = now + automation_backoff;
+                    automation_backoff = (automation_backoff * 2).min(Duration::from_secs(5));
                 }
             }
         }
@@ -389,73 +428,71 @@ pub fn run(parent_pid: u32, nonce: &str) -> io::Result<()> {
             capture = None;
             frame_ready = false;
             retry_capture = now;
+            next_frame = now;
             if state == 1 {
-                packet(&mut pipe, &[1], &[])?;
+                packet(&pipe, &[1], &[])?;
             }
         }
         let next_state = if on_normal { 0 } else { 1 };
         if state != next_state {
             state = next_state;
-            packet(&mut pipe, &[state], &[])?;
+            packet(&pipe, &[state], &[])?;
         }
 
         if let (Some(prompt), Some(automation)) = (prompt, &automation) {
-            if capture.is_none() && now >= retry_capture {
-                capture = Capture::new(prompt.rect).ok();
-                retry_capture = now + Duration::from_millis(500);
-            }
             if now >= next_frame {
                 next_frame = now + Duration::from_millis(200);
-                if let Some(reader) = capture.as_mut() {
-                    match reader.frame() {
-                        Ok(Some((w, h, bytes)))
-                            if current_prompt(&consent) == Some(prompt) && unlocked(session) =>
-                        {
-                            if !automation.can_share(prompt.window) {
-                                if frame_ready {
-                                    packet(&mut pipe, &[1], &[])?;
+                if !automation.can_share(prompt.window) {
+                    if frame_ready {
+                        packet(&pipe, &[1], &[])?;
+                    }
+                    frame_ready = false;
+                } else {
+                    if capture.is_none() && now >= retry_capture {
+                        capture = Capture::new(prompt.window, prompt.rect).ok();
+                        retry_capture = now + Duration::from_millis(500);
+                    }
+                    if let Some(reader) = capture.as_mut() {
+                        match reader.frame() {
+                            Ok(Some((w, h, bytes)))
+                                if current_prompt(&consent) == Some(prompt)
+                                    && unlocked(session) =>
+                            {
+                                if !automation.can_share(prompt.window) {
+                                    if frame_ready {
+                                        packet(&pipe, &[1], &[])?;
+                                    }
+                                    frame_ready = false;
+                                } else {
+                                    let mut header = [2; 9];
+                                    header[1..5].copy_from_slice(&generation.to_le_bytes());
+                                    header[5..7].copy_from_slice(&w.to_le_bytes());
+                                    header[7..9].copy_from_slice(&h.to_le_bytes());
+                                    packet(&pipe, &header, bytes)?;
+                                    frame_ready = true;
                                 }
-                                frame_ready = false;
-                                continue;
                             }
-                            let mut header = [2; 9];
-                            header[1..5].copy_from_slice(&generation.to_le_bytes());
-                            header[5..7].copy_from_slice(&w.to_le_bytes());
-                            header[7..9].copy_from_slice(&h.to_le_bytes());
-                            packet(&mut pipe, &header, bytes)?;
-                            frame_ready = true;
+                            Err(_) => {
+                                capture = None;
+                                frame_ready = false;
+                                packet(&pipe, &[1], &[])?;
+                            }
+                            _ => {}
                         }
-                        Err(_) => {
-                            capture = None;
-                            frame_ready = false;
-                            packet(&mut pipe, &[1], &[])?;
-                        }
-                        _ => {}
                     }
                 }
             }
         }
 
-        let mut available = 0;
-        if unsafe {
-            PeekNamedPipe(
-                pipe.as_raw_handle(),
-                null_mut(),
-                0,
-                null_mut(),
-                &mut available,
-                null_mut(),
-            )
-        } == 0
-        {
+        let Ok(available) = pipe.available() else {
             break;
-        }
+        };
         if available > 256 {
             break;
         }
         for _ in 0..available / 8 {
             let mut command = [0; 8];
-            pipe.read_exact(&mut command)?;
+            pipe.read_exact_timeout(&mut command, PIPE_IO_TIMEOUT)?;
             let target = u32::from_le_bytes(command[..4].try_into().unwrap());
             if frame_ready
                 && target == generation
@@ -468,8 +505,10 @@ pub fn run(parent_pid: u32, nonce: &str) -> io::Result<()> {
                         && automation.as_ref().is_some_and(|a| a.can_share(p.window))
                 }) {
                     last_click = now;
+                    let rect = capture.as_ref().map_or(prompt.rect, Capture::rect);
                     click(
                         prompt,
+                        rect,
                         u16::from_le_bytes([command[4], command[5]]),
                         u16::from_le_bytes([command[6], command[7]]),
                     );
@@ -478,8 +517,5 @@ pub fn run(parent_pid: u32, nonce: &str) -> io::Result<()> {
         }
         std::thread::sleep(Duration::from_millis(40));
     }
-    drop(automation);
-    drop(apartment);
-    drop(attached);
     Ok(())
 }

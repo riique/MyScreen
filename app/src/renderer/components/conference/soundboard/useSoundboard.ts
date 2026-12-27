@@ -96,12 +96,16 @@ export function useSoundboard(room: Room, roomToken: string): SoundboardState {
     const out = outRef.current;
     outRef.current = null;
     outPending.current = null;
-    if (!out) return;
-    out.gain.disconnect();
-    if (room.localParticipant.getTrackPublication(Track.Source.Unknown)?.track === out.track) {
-      void room.localParticipant.unpublishTrack(out.track).catch(() => {});
+    if (out) {
+      out.gain.disconnect();
+      if (room.localParticipant.getTrackPublication(Track.Source.Unknown)?.track === out.track) {
+        void room.localParticipant.unpublishTrack(out.track).catch(() => {});
+      }
+      out.track.stop();
     }
-    out.track.stop();
+    if (ctxRef.current?.state === "running") {
+      void ctxRef.current.suspend().catch(() => {});
+    }
   }, [room, cancelLinger]);
 
   // Sem som por um tempo, sem trilha: ninguém fica com um "participante" mudo publicado.
@@ -139,9 +143,10 @@ export function useSoundboard(room: Room, roomToken: string): SoundboardState {
     }
     // O eco local sai pelo mesmo alto-falante da chamada.
     const sink = room.getActiveDevice("audiooutput");
+    const targetSink = !sink || sink === "default" ? "" : sink;
     const withSink = ctx as AudioContext & { sinkId?: string; setSinkId?: (id: string) => Promise<void> };
-    if (withSink.setSinkId && sink && sink !== "default" && withSink.sinkId !== sink) {
-      await withSink.setSinkId(sink).catch(() => {});
+    if (withSink.setSinkId && (withSink.sinkId ?? "") !== targetSink) {
+      await withSink.setSinkId(targetSink).catch(() => {});
     }
     if (ctx.state === "suspended") await ctx.resume();
     return ctx;

@@ -3,7 +3,7 @@ import { MAX_CHAT_FILE_BYTES, saveChatFile } from "@/lib/chat-store";
 import { enforceRateLimit } from "@/lib/rate-limit";
 import { requireRoomCaller } from "@/lib/room-auth";
 import { normalizeRoomId } from "@/lib/utils";
-import { HttpError, withErrorHandling } from "@/lib/validate";
+import { HttpError, readFormDataWithLimit, withErrorHandling } from "@/lib/validate";
 
 export const dynamic = "force-dynamic";
 
@@ -18,14 +18,11 @@ async function handleUpload(
   const roomId = normalizeRoomId((await params).id);
   const caller = await requireRoomCaller(req, roomId);
 
-  const length = Number(req.headers.get("content-length"));
-  if (Number.isFinite(length) && length > MAX_CHAT_FILE_BYTES + 64 * 1024) {
-    throw new HttpError(413, `Arquivo grande demais. O limite é ${LIMIT_MB} MB.`);
-  }
-  const form = await req.formData().catch(() => null);
+  const tooLarge = `Arquivo grande demais. O limite é ${LIMIT_MB} MB.`;
+  const form = await readFormDataWithLimit(req, MAX_CHAT_FILE_BYTES + 64 * 1024, tooLarge);
   const file = form?.get("file");
   if (!(file instanceof File) || file.size === 0) throw new HttpError(400, "Arquivo vazio.");
-  if (file.size > MAX_CHAT_FILE_BYTES) throw new HttpError(413, `Arquivo grande demais. O limite é ${LIMIT_MB} MB.`);
+  if (file.size > MAX_CHAT_FILE_BYTES) throw new HttpError(413, tooLarge);
 
   const stored = await saveChatFile(roomId, caller.identity, {
     name: file.name,

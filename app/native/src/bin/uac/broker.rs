@@ -9,7 +9,7 @@ use windows_sys::Win32::{
     Foundation::*,
     Security::{Authorization::*, *},
     Storage::FileSystem::*,
-    System::{Pipes::*, RemoteDesktop::*, Services::*, Threading::*},
+    System::{Pipes::*, RemoteDesktop::*, Services::*, Threading::*, IO::*},
 };
 
 const NAME: &str = "MyScreenUac";
@@ -24,6 +24,12 @@ impl Handle {
         } else {
             Ok(Self(handle))
         }
+    }
+
+    fn into_raw(self) -> HANDLE {
+        let raw = self.0;
+        std::mem::forget(self);
+        raw
     }
 }
 impl Drop for Handle {
@@ -116,11 +122,20 @@ unsafe extern "system" fn service_main(_: u32, _: *mut windows_sys::core::PWSTR)
         status.dwCheckPoint = 0;
         status.dwWaitHint = 0;
         require(SetServiceStatus(handle, &status))?;
-        serve(&pipe)
+        serve(&pipe, handle, &mut status)
     });
     status.dwCurrentState = SERVICE_STOPPED;
     status.dwControlsAccepted = 0;
-    status.dwWin32ExitCode = result.err().and_then(|err| err.raw_os_error()).unwrap_or(0) as u32;
+    status.dwCheckPoint = 0;
+    status.dwWaitHint = 0;
+    status.dwWin32ExitCode = match result {
+        Ok(()) => 0,
+        Err(err) => err
+            .raw_os_error()
+            .filter(|&code| code > 0)
+            .map(|code| code as u32)
+            .unwrap_or(ERROR_GEN_FAILURE),
+    };
     SetServiceStatus(handle, &status);
 }
 
@@ -153,48 +168,78 @@ fn broker_pipe() -> io::Result<Handle> {
     }
 }
 
-fn serve(pipe: &Handle) -> io::Result<()> {
+fn serve(
+    pipe: &Handle,
+    service_handle: SERVICE_STATUS_HANDLE,
+    status: &mut SERVICE_STATUS,
+) -> io::Result<()> {
     let mut worker: Option<Handle> = None;
     while !STOP.load(Ordering::Acquire) {
         let connected = unsafe { ConnectNamedPipe(pipe.0, null_mut()) };
-        let code = unsafe { GetLastError() };
-        if code == ERROR_PIPE_CONNECTED || (connected != 0 && client_session(pipe).is_ok()) {
-            let allowed = worker.as_ref().is_none_or(|h| !running(h));
-            let result = if allowed {
-                read_request(pipe).and_then(|(pid, nonce, session)| launch(pid, &nonce, session))
-            } else {
-                Err(denied())
-            };
-            let mut written = 0;
-            let reply = [u8::from(result.is_ok())];
-            unsafe {
-                WriteFile(pipe.0, reply.as_ptr(), 1, &mut written, null_mut());
-                // The client closes after it reads the acknowledgement.
-            }
-            if let Ok(child) = result {
-                worker = Some(child);
-            }
-            let until = Instant::now() + Duration::from_millis(500);
-            while Instant::now() < until && !STOP.load(Ordering::Acquire) && available(pipe).is_ok()
-            {
-                std::thread::sleep(Duration::from_millis(20));
-            }
-            unsafe { DisconnectNamedPipe(pipe.0) };
+        let client_ready = if connected != 0 {
+            true
         } else {
-            if connected != 0 {
-                continue;
+            let code = unsafe { GetLastError() };
+            match code {
+                ERROR_PIPE_CONNECTED => true,
+                ERROR_PIPE_LISTENING => {
+                    std::thread::sleep(Duration::from_millis(25));
+                    false
+                }
+                ERROR_NO_DATA => {
+                    unsafe { DisconnectNamedPipe(pipe.0) };
+                    std::thread::sleep(Duration::from_millis(25));
+                    false
+                }
+                _ => return Err(io::Error::from_raw_os_error(code as i32)),
             }
-            if code != ERROR_PIPE_LISTENING && code != ERROR_NO_DATA {
-                return Err(io::Error::from_raw_os_error(code as i32));
-            }
-            if code == ERROR_NO_DATA {
-                unsafe { DisconnectNamedPipe(pipe.0) };
-            }
-            std::thread::sleep(Duration::from_millis(25));
+        };
+        if !client_ready {
+            continue;
         }
+        if client_session(pipe).is_err() {
+            unsafe { DisconnectNamedPipe(pipe.0) };
+            std::thread::sleep(Duration::from_millis(25));
+            continue;
+        }
+        let result = read_request(pipe).and_then(|(pid, nonce, session)| {
+            if let Some(old) = worker.take() {
+                if running(&old) {
+                    unsafe {
+                        if WaitForSingleObject(old.0, 500) == WAIT_TIMEOUT {
+                            TerminateProcess(old.0, 0);
+                            WaitForSingleObject(old.0, 2000);
+                        }
+                    }
+                }
+            }
+            launch(pid, &nonce, session)
+        });
+        let mut written = 0;
+        let reply = [u8::from(result.is_ok())];
+        unsafe {
+            WriteFile(pipe.0, reply.as_ptr(), 1, &mut written, null_mut());
+            // The client closes after it reads the acknowledgement.
+        }
+        if let Ok(child) = result {
+            worker = Some(child);
+        }
+        let until = Instant::now() + Duration::from_millis(500);
+        while Instant::now() < until && !STOP.load(Ordering::Acquire) && available(pipe).is_ok() {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        unsafe { DisconnectNamedPipe(pipe.0) };
     }
+    status.dwCurrentState = SERVICE_STOP_PENDING;
+    status.dwControlsAccepted = 0;
+    status.dwCheckPoint = 1;
+    status.dwWaitHint = 6000;
+    unsafe { SetServiceStatus(service_handle, status) };
     if let Some(child) = worker.filter(running) {
-        unsafe { TerminateProcess(child.0, 0) };
+        unsafe {
+            TerminateProcess(child.0, 0);
+            WaitForSingleObject(child.0, 5000);
+        }
     }
     Ok(())
 }
@@ -239,7 +284,7 @@ fn authorize(pid: u32, nonce: &str) -> io::Result<()> {
     if session_of(pid)? != session_of(std::process::id())? {
         return Err(denied());
     }
-    let mut pipe = open_pipe(PIPE)?;
+    let mut pipe = unsafe { std::fs::File::from_raw_handle(open_pipe(PIPE, 0)?.into_raw()) };
     let mut server = 0;
     require(unsafe { GetNamedPipeServerProcessId(pipe.as_raw_handle(), &mut server) })?;
     if server != service_pid()? {
@@ -355,33 +400,165 @@ pub fn running(handle: &Handle) -> bool {
     unsafe { WaitForSingleObject(handle.0, 0) == WAIT_TIMEOUT }
 }
 
-fn open_pipe(name: &str) -> io::Result<std::fs::File> {
-    let handle = unsafe {
-        CreateFileW(
-            wide(name).as_ptr(),
-            GENERIC_READ | GENERIC_WRITE,
-            0,
-            null(),
-            OPEN_EXISTING,
-            SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION,
-            null_mut(),
-        )
-    };
-    if handle == INVALID_HANDLE_VALUE {
-        return Err(io::Error::last_os_error());
+fn open_pipe(name: &str, extra_flags: u32) -> io::Result<Handle> {
+    let wide_name = wide(name);
+    for attempt in 0..10 {
+        let handle = unsafe {
+            CreateFileW(
+                wide_name.as_ptr(),
+                GENERIC_READ | GENERIC_WRITE,
+                0,
+                null(),
+                OPEN_EXISTING,
+                SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION | extra_flags,
+                null_mut(),
+            )
+        };
+        if handle != INVALID_HANDLE_VALUE {
+            return Handle::new(handle);
+        }
+        let err = io::Error::last_os_error();
+        if err.raw_os_error() != Some(ERROR_PIPE_BUSY as i32) || attempt == 9 {
+            return Err(err);
+        }
+        unsafe { WaitNamedPipeW(wide_name.as_ptr(), 500) };
     }
-    Ok(unsafe { std::fs::File::from_raw_handle(handle) })
+    Err(io::Error::from_raw_os_error(ERROR_PIPE_BUSY as i32))
 }
 
-pub fn open_app(pid: u32, nonce: &str) -> io::Result<std::fs::File> {
-    use std::os::windows::io::AsRawHandle;
-    let pipe = open_pipe(&format!(r"\\.\pipe\myscreen-uac-{}", &nonce[..32]))?;
+pub struct AppPipe {
+    handle: Handle,
+    event: Handle,
+}
+
+impl AppPipe {
+    pub fn available(&self) -> io::Result<u32> {
+        available(&self.handle)
+    }
+
+    pub fn write_all_timeout(&self, mut data: &[u8], timeout: Duration) -> io::Result<()> {
+        let deadline = Instant::now() + timeout;
+        while !data.is_empty() {
+            let chunk_len = data.len().min(u32::MAX as usize) as u32;
+            unsafe {
+                require(ResetEvent(self.event.0))?;
+                let mut overlapped: OVERLAPPED = std::mem::zeroed();
+                overlapped.hEvent = self.event.0;
+                let ok = WriteFile(
+                    self.handle.0,
+                    data.as_ptr(),
+                    chunk_len,
+                    null_mut(),
+                    &mut overlapped,
+                );
+                let mut written = 0u32;
+                if ok != 0 {
+                    require(GetOverlappedResult(
+                        self.handle.0,
+                        &overlapped,
+                        &mut written,
+                        0,
+                    ))?;
+                } else {
+                    let code = GetLastError();
+                    if code != ERROR_IO_PENDING {
+                        return Err(io::Error::from_raw_os_error(code as i32));
+                    }
+                    let wait_ms = deadline
+                        .saturating_duration_since(Instant::now())
+                        .as_millis()
+                        .min((u32::MAX - 1) as u128) as u32;
+                    if WaitForSingleObject(self.event.0, wait_ms) == WAIT_OBJECT_0 {
+                        require(GetOverlappedResult(
+                            self.handle.0,
+                            &overlapped,
+                            &mut written,
+                            0,
+                        ))?;
+                    } else {
+                        CancelIoEx(self.handle.0, &overlapped);
+                        let mut ignored = 0u32;
+                        GetOverlappedResult(self.handle.0, &overlapped, &mut ignored, 1);
+                        return Err(io::Error::from(io::ErrorKind::TimedOut));
+                    }
+                }
+                if written == 0 {
+                    return Err(io::Error::from(io::ErrorKind::WriteZero));
+                }
+                data = &data[written as usize..];
+            }
+        }
+        Ok(())
+    }
+
+    pub fn read_exact_timeout(&self, mut buf: &mut [u8], timeout: Duration) -> io::Result<()> {
+        let deadline = Instant::now() + timeout;
+        while !buf.is_empty() {
+            let chunk_len = buf.len().min(u32::MAX as usize) as u32;
+            unsafe {
+                require(ResetEvent(self.event.0))?;
+                let mut overlapped: OVERLAPPED = std::mem::zeroed();
+                overlapped.hEvent = self.event.0;
+                let ok = ReadFile(
+                    self.handle.0,
+                    buf.as_mut_ptr(),
+                    chunk_len,
+                    null_mut(),
+                    &mut overlapped,
+                );
+                let mut read = 0u32;
+                if ok != 0 {
+                    require(GetOverlappedResult(
+                        self.handle.0,
+                        &overlapped,
+                        &mut read,
+                        0,
+                    ))?;
+                } else {
+                    let code = GetLastError();
+                    if code != ERROR_IO_PENDING {
+                        return Err(io::Error::from_raw_os_error(code as i32));
+                    }
+                    let wait_ms = deadline
+                        .saturating_duration_since(Instant::now())
+                        .as_millis()
+                        .min((u32::MAX - 1) as u128) as u32;
+                    if WaitForSingleObject(self.event.0, wait_ms) == WAIT_OBJECT_0 {
+                        require(GetOverlappedResult(
+                            self.handle.0,
+                            &overlapped,
+                            &mut read,
+                            0,
+                        ))?;
+                    } else {
+                        CancelIoEx(self.handle.0, &overlapped);
+                        let mut ignored = 0u32;
+                        GetOverlappedResult(self.handle.0, &overlapped, &mut ignored, 1);
+                        return Err(io::Error::from(io::ErrorKind::TimedOut));
+                    }
+                }
+                if read == 0 {
+                    return Err(io::Error::from(io::ErrorKind::UnexpectedEof));
+                }
+                buf = &mut buf[read as usize..];
+            }
+        }
+        Ok(())
+    }
+}
+
+pub fn open_app(pid: u32, nonce: &str) -> io::Result<AppPipe> {
+    let handle = open_pipe(
+        &format!(r"\\.\pipe\myscreen-uac-{}", &nonce[..32]),
+        FILE_FLAG_OVERLAPPED,
+    )?;
     let mut server = 0;
-    require(unsafe { GetNamedPipeServerProcessId(pipe.as_raw_handle(), &mut server) })?;
+    require(unsafe { GetNamedPipeServerProcessId(handle.0, &mut server) })?;
     if pid != server {
         return Err(denied());
     }
-    Ok(pipe)
+    let event = Handle::new(unsafe { CreateEventW(null(), 1, 0, null()) })?;
+    Ok(AppPipe { handle, event })
 }
 
 pub fn available(pipe: &Handle) -> io::Result<u32> {

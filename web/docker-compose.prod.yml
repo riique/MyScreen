@@ -108,8 +108,10 @@ services:
     # `--node-ip` e o IP publico do roteador, com DNAT para 192.168.0.66.
     # `use_external_ip: false` + `advertise_internal_ip: true` no livekit.yaml
     # sao o par que funciona neste NAT: deixar a deteccao automatica escolher
-    # ja fez o SFU anunciar o IP interno antes.
-    command: --config /etc/livekit.yaml --node-ip 191.191.116.181
+    # ja fez o SFU anunciar o IP interno antes. O IP muda com a operadora: quem
+    # escreve LIVEKIT_NODE_IP no `.env` e o `sync-public-ip.sh`, pelo cron. Esta
+    # opcao vence o `node_ip` do livekit.yaml.
+    command: --config /etc/livekit.yaml --node-ip ${LIVEKIT_NODE_IP:?rode sync-public-ip.sh ou defina no .env}
     network_mode: host
     volumes:
       - ./livekit.yaml:/etc/livekit.yaml:ro

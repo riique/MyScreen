@@ -115,9 +115,27 @@ async function openNativeSystemAudio(
     const dest = ctx.createMediaStreamDestination();
     dest.channelCount = 2;
     node.connect(dest);
+    cleanups.push(() => {
+      try {
+        node.port.postMessage({ type: "close" });
+      } catch {
+        // porta já encerrada
+      }
+      try {
+        node.disconnect();
+      } catch {
+        // nó já desconectado
+      }
+      for (const t of dest.stream.getTracks()) t.stop();
+    });
+
+    let lostMessage: string | null = null;
+    let ready = false;
+    let rejectPort: ((err: Error) => void) | null = null;
 
     // A porta pode chegar antes de `start` resolver: escuta primeiro.
     const port = new Promise<MessagePort>((resolve, reject) => {
+      rejectPort = reject;
       const timer = setTimeout(() => reject(new Error("a porta de áudio não chegou")), 10_000);
       const onMessage = (e: MessageEvent) => {
         if (e.source !== window || e.data?.type !== AUDIO_PORT_MESSAGE || e.data.id !== id) return;
@@ -133,18 +151,29 @@ async function openNativeSystemAudio(
         window.removeEventListener("message", onMessage);
       });
     });
+    // Evita rejeição não tratada se `start` falhar depois de `onLost` disparar.
+    void port.catch(() => {});
 
-    unwrap(await bridge.audio.start(id, mode, options));
-    const p = await port;
-    node.port.postMessage({ type: "pcm-port", port: p }, [p]);
-
+    // Escuta onLost antes de aguardar `start`/`port` para não perder falhas precoces.
     cleanups.push(
       bridge.audio.onLost((message) => {
         if (closed) return;
+        lostMessage = message;
+        rejectPort?.(new Error(message));
         close();
-        onLost(message);
+        if (ready) onLost(message);
       }),
     );
+
+    unwrap(await bridge.audio.start(id, mode, options));
+    if (closed) throw new Error(lostMessage ?? "captura de áudio encerrada");
+    const p = await port;
+    if (closed) {
+      p.close();
+      throw new Error(lostMessage ?? "captura de áudio encerrada");
+    }
+    node.port.postMessage({ type: "pcm-port", port: p }, [p]);
+    ready = true;
 
     const track = dest.stream.getAudioTracks()[0];
     return { track, close };

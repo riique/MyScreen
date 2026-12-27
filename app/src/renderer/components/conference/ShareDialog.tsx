@@ -51,21 +51,27 @@ export function ShareDialog({
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const confirmRef = useRef<HTMLButtonElement>(null);
+  const aliveRef = useRef(false);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
   const native = capabilities?.native === true;
 
   const refresh = useCallback(async () => {
     try {
       const list = await platform.listCaptureSources();
+      if (!aliveRef.current) return;
       setSources(list);
       setListError(null);
     } catch (error) {
+      if (!aliveRef.current) return;
       console.error("Falha ao listar telas e janelas:", error);
       setListError("Não foi possível listar as telas e janelas.");
     }
   }, [platform]);
 
-  // Cada abertura parte da última escolha confirmada.
+  // Cada abertura parte da última escolha confirmada. Encadeia o próximo refresh
+  // só após o anterior terminar, sem acumular chamadas em paralelo.
   useEffect(() => {
     if (!open) return;
     setSettings(initial);
@@ -73,9 +79,20 @@ export function ShareDialog({
     setSources(null);
     setSelectedId(initial.lastSourceId);
     setTab(initial.lastSourceId?.startsWith("window:") ? "window" : "screen");
-    void refresh();
-    const id = setInterval(() => void refresh(), THUMB_REFRESH_MS);
-    return () => clearInterval(id);
+    let alive = true;
+    aliveRef.current = true;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const poll = () => {
+      void refresh().finally(() => {
+        if (alive) timer = setTimeout(poll, THUMB_REFRESH_MS);
+      });
+    };
+    poll();
+    return () => {
+      alive = false;
+      aliveRef.current = false;
+      if (timer) clearTimeout(timer);
+    };
   }, [open, initial, audioPrefs, refresh]);
 
   // A última fonte pode não existir mais (janela fechada): cai na primeira tela.
@@ -93,7 +110,7 @@ export function ShareDialog({
     function onKeyDown(event: KeyboardEvent) {
       if (event.key === "Escape") {
         event.preventDefault();
-        onClose();
+        onCloseRef.current();
         return;
       }
       if (event.key !== "Tab" || !panelRef.current) return;
@@ -116,7 +133,7 @@ export function ShareDialog({
       document.removeEventListener("keydown", onKeyDown);
       previouslyFocused?.focus?.();
     };
-  }, [open, onClose]);
+  }, [open]);
 
   if (!open) return null;
 

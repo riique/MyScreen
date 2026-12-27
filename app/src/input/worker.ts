@@ -20,7 +20,8 @@ type Command =
   | { type: "hook"; on: boolean }
   /** Lado controlado: avisa quando a dona do PC mexe no mouse de verdade. */
   | { type: "localWatch"; on: boolean }
-  | { type: "elevate"; exe: string; args: string; hwnd: number; wait: boolean };
+  | { type: "elevate"; id: number; exe: string; args: string; hwnd: number; wait: boolean }
+  | { type: "shutdown" };
 
 const parent = process.parentPort;
 
@@ -68,16 +69,29 @@ function check(cmd: InjectCommand): void {
 }
 
 /** Pede o UAC para subir o auxiliar elevado. Fora da thread do JS: o UAC espera a pessoa. */
-function elevate(exe: string, args: string, hwnd: number, wait: boolean): void {
+function elevate(id: number, exe: string, args: string, hwnd: number, wait: boolean): void {
   if (!native) {
-    parent.postMessage({ type: "elevate", ok: false, error: loadError ?? "módulo nativo indisponível" });
+    parent.postMessage({ type: "elevate", id, ok: false, error: loadError ?? "módulo nativo indisponível" });
     return;
   }
   native.runElevated(exe, args, hwnd, wait).then(
-    (ok) => parent.postMessage({ type: "elevate", ok, error: null }),
+    (ok) => parent.postMessage({ type: "elevate", id, ok, error: null }),
     (error: unknown) =>
-      parent.postMessage({ type: "elevate", ok: false, error: error instanceof Error ? error.message : String(error) }),
+      parent.postMessage({ type: "elevate", id, ok: false, error: error instanceof Error ? error.message : String(error) }),
   );
+}
+
+function shutdown(): void {
+  if (watchTimer) clearInterval(watchTimer);
+  watchTimer = null;
+  setHook(false);
+  setLocalWatch(false);
+  try {
+    injector?.releaseAll();
+  } catch {
+    // melhor-esforço ao sair
+  }
+  process.exit(0);
 }
 
 /**
@@ -174,7 +188,13 @@ parent.on("message", (event) => {
       setLocalWatch(cmd.on);
       break;
     case "elevate":
-      elevate(cmd.exe, cmd.args, cmd.hwnd, cmd.wait);
+      elevate(cmd.id, cmd.exe, cmd.args, cmd.hwnd, cmd.wait);
+      break;
+    case "shutdown":
+      shutdown();
       break;
   }
 });
+
+(parent as NodeJS.EventEmitter).on("close", shutdown);
+process.on("disconnect", shutdown);

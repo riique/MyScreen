@@ -96,6 +96,22 @@ check((await win(app, "isVisible")) === false, "e continua na bandeja");
 check(!existsSync(path.join(profile, "start-hidden")), "só dessa vez");
 await close();
 
+// ------------------------------------------------------------ o X da janela
+app = await launch();
+check(await until(homeUp(app)), "abre para testar o X");
+const room = (inRoom) => inPage(app, `window.myscreen.room.setState({ inRoom: ${inRoom}, micOn: false, camOn: false, sharing: false }); 1`);
+const proc = app.process();
+const exited = new Promise((resolve) => proc.once("exit", () => resolve(true)));
+const pressX = () => within(app.evaluate(({ BrowserWindow }) => void setTimeout(() => BrowserWindow.getAllWindows()[0].close(), 50))).catch(() => {});
+await room(true);
+await pressX();
+check(await until(async () => (await win(app, "isVisible")) === false, 5000), "numa chamada, o X só esconde a janela");
+await room(false);
+await pressX();
+const closed = await within(exited, 15_000).catch(() => false);
+check(closed, "fora da chamada, o X fecha o app de verdade");
+if (!closed) proc.kill();
+
 // Mensagem mandada à página no instante em que ela foi derrubada de propósito: não chega mesmo.
 const expected = /A interface caiu|Render frame was disposed before WebFrameMain could be accessed/;
 const errors = readFileSync(log, "utf8").split("\n").filter((l) => / ERROR /.test(l) && !expected.test(l));

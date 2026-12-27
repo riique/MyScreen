@@ -64,6 +64,33 @@ describe("qualidade pedida ao servidor", () => {
     demand.setBackground(false);
     expect(calls.sort()).toEqual(["ana=high", "bia=low", "dora=low"]);
   });
+  it("forget cancela downgrade pendente e limpa o estado sem disparar apply", () => {
+    const { calls, demand } = setup();
+    demand.set("ana", "stage", "high");
+    demand.set("ana", "stage", null);
+    calls.length = 0;
+    demand.forget("ana");
+    vi.advanceTimersByTime(DOWNGRADE_DELAY_MS * 2);
+    demand.setBackground(true);
+    vi.advanceTimersByTime(DOWNGRADE_DELAY_MS * 2);
+    demand.setBackground(false);
+    expect(calls).toEqual([]);
+  });
+  it("chave sem consumidores é removida depois de voltar ao padrão e limpar desconhecida não polui", () => {
+    const { calls, demand } = setup();
+    demand.set("local", "tile", null);
+    expect(calls).toEqual([]);
+    demand.set("ana", "stage", "high");
+    demand.set("ana", "stage", null);
+    vi.advanceTimersByTime(DOWNGRADE_DELAY_MS);
+    expect(calls).toEqual(["ana=high", "ana=low"]);
+    calls.length = 0;
+    // Sem consumidores e já no padrão: alternar segundo plano não volta a tocar nessa chave.
+    demand.setBackground(true);
+    vi.advanceTimersByTime(DOWNGRADE_DELAY_MS);
+    demand.setBackground(false);
+    expect(calls).toEqual([]);
+  });
   it("quadro no limite não fica piscando", () => {
     expect(wantForWidth(1000, "low")).toBe("high");
     expect(wantForWidth(700, "high")).toBe("high");

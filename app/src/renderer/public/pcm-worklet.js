@@ -16,9 +16,29 @@ class MyScreenPcm extends AudioWorkletProcessor {
     this.w = 0;
     this.rd = 0;
     this.playing = false;
+    this.closed = false;
+    this.pcmPort = null;
     this.port.onmessage = (e) => {
       const d = e.data;
+      if (d && d.type === "close") {
+        this.closed = true;
+        if (this.pcmPort) {
+          this.pcmPort.onmessage = null;
+          this.pcmPort.close();
+          this.pcmPort = null;
+        }
+        return;
+      }
       if (d && d.type === "pcm-port" && d.port) {
+        if (this.closed) {
+          d.port.close();
+          return;
+        }
+        if (this.pcmPort) {
+          this.pcmPort.onmessage = null;
+          this.pcmPort.close();
+        }
+        this.pcmPort = d.port;
         d.port.onmessage = (m) => this.push(m.data);
         d.port.start();
         return;
@@ -28,6 +48,7 @@ class MyScreenPcm extends AudioWorkletProcessor {
   }
 
   push(data) {
+    if (this.closed) return;
     let s;
     if (data instanceof ArrayBuffer) s = new Int16Array(data);
     else if (ArrayBuffer.isView(data)) {
@@ -46,6 +67,7 @@ class MyScreenPcm extends AudioWorkletProcessor {
   }
 
   process(_inputs, outputs) {
+    if (this.closed) return false;
     const L = outputs[0][0], R = outputs[0][1] || L, n = L.length;
     const avail = this.w - this.rd;
     if (!this.playing && avail >= TARGET) this.playing = true;

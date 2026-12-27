@@ -1,12 +1,15 @@
-import { readFile, stat } from "node:fs/promises";
+import { createReadStream } from "node:fs";
+import { stat } from "node:fs/promises";
 import path from "node:path";
+import { Readable } from "node:stream";
 import { NextResponse } from "next/server";
 import { enforceRateLimit } from "@/lib/rate-limit";
 import { requireRoomCaller } from "@/lib/room-auth";
-import { HttpError, withErrorHandling } from "@/lib/validate";
+import { HttpError, readJsonObject, withErrorHandling } from "@/lib/validate";
 import {
   checkDeletePassword,
   deleteSound,
+  isDeleteConfigured,
   isSoundFileName,
   MAX_SOUND_BYTES,
   renameSound,
@@ -15,6 +18,14 @@ import {
 } from "@/lib/sounds";
 
 export const dynamic = "force-dynamic";
+
+function matchesEtag(header: string, etag: string): boolean {
+  const trimmed = header.trim();
+  if (trimmed === "*") return true;
+  const normalize = (tag: string) => tag.trim().replace(/^W\//, "");
+  const target = normalize(etag);
+  return trimmed.split(",").some((part) => normalize(part) === target);
+}
 
 /** O arquivo de um áudio, pelo nome que a lista devolveu. */
 async function handleGet(
@@ -28,25 +39,37 @@ async function handleGet(
     return NextResponse.json({ error: "Áudio não encontrado." }, { status: 404 });
   }
   const file = path.join(soundsDir(), id);
+  let fileStat: Awaited<ReturnType<typeof stat>>;
   try {
-    const s = await stat(file);
-    if (!s.isFile() || s.size > MAX_SOUND_BYTES) throw new Error("fora do limite");
+    fileStat = await stat(file);
+    if (!fileStat.isFile() || fileStat.size === 0 || fileStat.size > MAX_SOUND_BYTES) {
+      throw new Error("fora do limite");
+    }
   } catch {
     return NextResponse.json({ error: "Áudio não encontrado." }, { status: 404 });
   }
-  const bytes = await readFile(file);
-  return new NextResponse(new Uint8Array(bytes), {
+
+  const etag = `W/"${fileStat.size}-${Math.trunc(fileStat.mtimeMs)}"`;
+  const ifNoneMatch = req.headers.get("if-none-match");
+  if (ifNoneMatch && matchesEtag(ifNoneMatch, etag)) {
+    return new NextResponse(null, {
+      status: 304,
+      headers: {
+        ETag: etag,
+        "Cache-Control": "no-cache",
+      },
+    });
+  }
+
+  const stream = Readable.toWeb(createReadStream(file)) as unknown as ReadableStream<Uint8Array>;
+  return new NextResponse(stream, {
     headers: {
       "Content-Type": SOUND_TYPES[path.extname(id).toLowerCase()],
-      "Content-Length": String(bytes.byteLength),
+      "Content-Length": String(fileStat.size),
+      ETag: etag,
       "Cache-Control": "no-cache",
     },
   });
-}
-
-async function jsonBody(req: Request): Promise<Record<string, unknown>> {
-  const body = await req.json().catch(() => null);
-  return typeof body === "object" && body !== null ? (body as Record<string, unknown>) : {};
 }
 
 /**
@@ -60,7 +83,7 @@ async function handleRename(
   enforceRateLimit(req, "sounds-rename", 30, 60_000);
   await requireRoomCaller(req);
   const { id } = await params;
-  const body = await jsonBody(req);
+  const body = await readJsonObject(req);
   const name = typeof body.name === "string" ? body.name.trim() : "";
   if (!name) throw new HttpError(400, "Escreva o nome novo do áudio.", "name");
   if (name.length > 100) throw new HttpError(400, "Nome longo demais. O limite é 100 caracteres.", "name");
@@ -74,7 +97,7 @@ async function handleRename(
 
 /**
  * Apaga um áudio do servidor: some para todo mundo. Além de estar numa sala,
- * pede a senha. Corpo: `{ password }`.
+ * pede a senha configurada em `SOUNDS_DELETE_PASSWORD`. Corpo: `{ password }`.
  */
 async function handleDelete(
   req: Request,
@@ -83,8 +106,11 @@ async function handleDelete(
   // Teto baixo: a senha não pode ser adivinhada na força bruta.
   enforceRateLimit(req, "sounds-delete", 10, 10 * 60_000);
   await requireRoomCaller(req);
+  if (!isDeleteConfigured()) {
+    throw new HttpError(503, "Exclusão de áudios não está configurada no servidor.");
+  }
   const { id } = await params;
-  const body = await jsonBody(req);
+  const body = await readJsonObject(req);
   if (!checkDeletePassword(body.password)) throw new HttpError(403, "Senha errada.", "password");
   if (!(await deleteSound(id))) throw new HttpError(404, "Esse áudio não está mais no servidor.");
   return new NextResponse(null, { status: 204 });

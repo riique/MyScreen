@@ -38,7 +38,7 @@ export function ControlOverlay({
   onPeerPointer,
 }: {
   send: (ev: InputEvent) => void;
-  sendClip: (clip: RichClipboard) => Promise<void>;
+  sendClip: (clip: RichClipboard) => Promise<boolean>;
   label: string;
   /** Nome de quem é controlado, na etiqueta do cursor dela. */
   peerName: string;
@@ -96,8 +96,24 @@ export function ControlOverlay({
     let syncing = false;
     let held: InputEvent[] = [];
     const out = (ev: InputEvent) => {
-      if (syncing) held.push(ev);
-      else sendRef.current(ev);
+      if (!syncing) {
+        sendRef.current(ev);
+        return;
+      }
+      if (ev.t === "move") {
+        // Coalesce movimentos enfileirados em no máximo a última posição.
+        const last = held[held.length - 1];
+        if (last?.t === "move") {
+          held[held.length - 1] = ev;
+        } else {
+          for (let i = held.length - 1; i >= 0; i--) {
+            if (held[i].t === "move") held.splice(i, 1);
+          }
+          held.push(ev);
+        }
+        return;
+      }
+      held.push(ev);
     };
     /** Chave do último conteúdo mandado: não reenvia nem pisa no que foi copiado lá. */
     let lastKey: string | null = null;
@@ -185,11 +201,18 @@ export function ControlOverlay({
 
     // Perdeu o foco ou o ponteiro: nada pode ficar apertado do outro lado.
     const releaseAll = () => {
-      if (buttons.size === 0 && keys.size === 0 && hookKeys.size === 0) return;
+      const hadHeld = held.length > 0;
+      held = [];
+      pendingMove = null;
+      if (buttons.size === 0 && keys.size === 0 && hookKeys.size === 0) {
+        if (hadHeld) sendRef.current({ t: "release" });
+        return;
+      }
       buttons.clear();
       keys.clear();
       hookKeys.clear();
-      out({ t: "release" });
+      // Ignora `out()` para não ficar retido na fila durante `syncing`.
+      sendRef.current({ t: "release" });
     };
 
     // Focada, a tela remota pega o teclado inteiro: o hook de baixo nível engole
@@ -206,11 +229,17 @@ export function ControlOverlay({
     const syncClipboard = async () => {
       if (syncing) return;
       syncing = true;
+      let readTimer: ReturnType<typeof setTimeout> | undefined;
+      let holdTimer: ReturnType<typeof setTimeout> | undefined;
       try {
         const clip = await Promise.race([
           remote.readClipboardRich(lastKey),
-          new Promise<null>((resolve) => setTimeout(() => resolve(null), CLIP_READ_TIMEOUT_MS)),
+          new Promise<null>((resolve) => {
+            readTimer = setTimeout(() => resolve(null), CLIP_READ_TIMEOUT_MS);
+          }),
         ]);
+        clearTimeout(readTimer);
+        readTimer = undefined;
         if (disposed || !clip || clip.kind === "same" || clip.kind === "empty") return;
         lastKey = clip.key;
         if (clip.kind === "text") {
@@ -221,12 +250,18 @@ export function ControlOverlay({
           // confirmação, mas não para sempre — a tela não pode parecer travada.
           await Promise.race([
             sendClipRef.current(clip),
-            new Promise<void>((resolve) => setTimeout(resolve, CLIP_HOLD_MS)),
+            new Promise<void>((resolve) => {
+              holdTimer = setTimeout(resolve, CLIP_HOLD_MS);
+            }),
           ]);
+          clearTimeout(holdTimer);
+          holdTimer = undefined;
         }
       } catch (error) {
         console.warn("Área de transferência indisponível:", error);
       } finally {
+        clearTimeout(readTimer);
+        clearTimeout(holdTimer);
         syncing = false;
         const queued = held;
         held = [];

@@ -31,16 +31,18 @@ export function AdminAccessDialog({
   const [show, setShow] = useState(false);
   const [remember, setRemember] = useState(initialPassword.length > 0);
   const inputRef = useRef<HTMLInputElement>(null);
+  const onCancelRef = useRef(onCancel);
+  onCancelRef.current = onCancel;
 
   useEffect(() => {
     inputRef.current?.focus();
     inputRef.current?.select();
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onCancel();
+      if (e.key === "Escape") onCancelRef.current();
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [onCancel]);
+  }, []);
 
   const name = targetName.slice(0, 64);
   const suffix = targetIdentity.slice(-8);

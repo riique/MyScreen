@@ -5,7 +5,7 @@ import { comparePassword, exceedsBcryptLimit } from "@/lib/auth";
 import { createLiveKitToken, identityProof, verifyIdentityProof } from "@/lib/livekit";
 import { env } from "@/lib/env";
 import { enforceRateLimit } from "@/lib/rate-limit";
-import { str, withErrorHandling } from "@/lib/validate";
+import { readJsonObject, str, withErrorHandling } from "@/lib/validate";
 
 /**
  * Emite token do SFU.
@@ -17,7 +17,7 @@ import { str, withErrorHandling } from "@/lib/validate";
 async function handleToken(req: Request): Promise<NextResponse> {
   enforceRateLimit(req, "livekit-token", 30, 15 * 60_000);
 
-  const body: Record<string, unknown> = await req.json().catch(() => ({}));
+  const body = await readJsonObject(req);
   const roomId = str(body, "roomId", { max: 64 }).toLowerCase();
   const nickname = str(body, "nickname", { max: 64 });
 
@@ -46,14 +46,19 @@ async function handleToken(req: Request): Promise<NextResponse> {
         { status: 401 }
       );
     }
-    if (room.passwordHash) {
-      const isValid = await comparePassword(password, room.passwordHash);
-      if (!isValid) {
-        return NextResponse.json(
-          { error: "Senha da sala incorreta." },
-          { status: 401 }
-        );
-      }
+    if (!room.passwordHash) {
+      console.error(`Sala trancada sem passwordHash: ${room.id}`);
+      return NextResponse.json(
+        { error: "Erro na configuração de segurança da sala." },
+        { status: 500 }
+      );
+    }
+    const isValid = await comparePassword(password, room.passwordHash);
+    if (!isValid) {
+      return NextResponse.json(
+        { error: "Senha da sala incorreta." },
+        { status: 401 }
+      );
     }
   }
 
@@ -73,7 +78,7 @@ async function handleToken(req: Request): Promise<NextResponse> {
     typeof body.participantIdentity === "string" ? body.participantIdentity.trim() : "";
   const reusesIssuedIdentity =
     provided.length > 0 &&
-    provided.length <= 64 &&
+    provided.length <= 73 &&
     provided.startsWith(identityPrefix) &&
     provided.length === identityPrefix.length + 8 &&
     /^[0-9a-f]{8}$/.test(provided.slice(identityPrefix.length)) &&

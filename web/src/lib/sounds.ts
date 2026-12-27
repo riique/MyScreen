@@ -4,8 +4,8 @@ import path from "node:path";
 
 /**
  * Áudios que alguém na chamada pode tocar para a sala inteira. Os arquivos
- * moram numa pasta do servidor (montada só para leitura no container) e são
- * lidos a cada pedido: colocar ou tirar um arquivo vale na hora, sem deploy.
+ * moram numa pasta do servidor e são lidos a cada pedido: colocar ou tirar um
+ * arquivo vale na hora, sem deploy.
  */
 
 export const SOUND_TYPES: Record<string, string> = {
@@ -117,16 +117,37 @@ export async function soundCount(dir = soundsDir()): Promise<number> {
   }
 }
 
+const soundLocks = new Map<string, Promise<unknown>>();
+
+/**
+ * Serializa operações de escrita/checagem de cota por pasta de áudios, evitando
+ * que dois uploads simultâneos ultrapassem `MAX_SOUNDS`.
+ */
+export function withSoundsLock<T>(task: () => Promise<T>, dir = soundsDir()): Promise<T> {
+  const key = path.resolve(dir);
+  const prev = soundLocks.get(key) ?? Promise.resolve();
+  const next = prev.catch(() => {}).then(task);
+  soundLocks.set(key, next);
+  void next.finally(() => {
+    if (soundLocks.get(key) === next) soundLocks.delete(key);
+  }).catch(() => {});
+  return next;
+}
+
 /**
  * Senha para apagar um áudio da lista. Renomear qualquer um na sala pode;
- * apagar some com o arquivo para todo mundo, então pede a senha. O `.env`
- * do servidor pode trocá-la (`SOUNDS_DELETE_PASSWORD`).
+ * apagar some com o arquivo para todo mundo, então pede `SOUNDS_DELETE_PASSWORD`.
+ * Sem a variável configurada, a exclusão falha fechada (nunca usa senha padrão).
  */
-const DEFAULT_DELETE_PASSWORD = "123riique123";
+export function isDeleteConfigured(): boolean {
+  const expected = process.env.SOUNDS_DELETE_PASSWORD;
+  return typeof expected === "string" && expected.trim().length > 0;
+}
 
 export function checkDeletePassword(given: unknown): boolean {
   if (typeof given !== "string" || !given || given.length > 200) return false;
-  const expected = process.env.SOUNDS_DELETE_PASSWORD || DEFAULT_DELETE_PASSWORD;
+  const expected = process.env.SOUNDS_DELETE_PASSWORD;
+  if (!expected || expected.trim().length === 0) return false;
   // Hash dos dois lados: o tamanho da senha certa não vaza pelo tempo.
   const a = createHash("sha256").update(given).digest();
   const b = createHash("sha256").update(expected).digest();
@@ -144,7 +165,7 @@ export async function renameSound(
   dir = soundsDir()
 ): Promise<SoundEntry | "not-found" | "invalid" | "exists"> {
   if (!isSoundFileName(id)) return "not-found";
-  const ext = path.extname(id);
+  const ext = path.extname(id).toLowerCase();
   const target = soundFileNameFrom(`${newName}${ext}`);
   // Nome que só tinha caracteres proibidos vira "audio": não é o que a pessoa pediu.
   if (!target || !isSoundFileName(target)) return "invalid";
@@ -158,7 +179,9 @@ export async function renameSound(
   } catch {
     return "not-found";
   }
-  if (target === id) return { id, name: id.slice(0, -ext.length), size };
+  const origStem = id.slice(0, -ext.length);
+  const targetStem = target.slice(0, -ext.length);
+  if (target === id || origStem === targetStem) return { id, name: origStem, size };
   try {
     await link(from, path.join(dir, target));
   } catch (err) {
@@ -168,7 +191,7 @@ export async function renameSound(
     throw err;
   }
   await unlink(from).catch(() => {});
-  return { id: target, name: target.slice(0, -ext.length), size };
+  return { id: target, name: targetStem, size };
 }
 
 /** Apaga um áudio da pasta. Já não existia: `false`. */

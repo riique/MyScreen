@@ -1,16 +1,29 @@
 /** Chaves efêmeras do vídeo do UAC. A chave privada fica na instância que pediu o acesso. */
 export async function createUacKeyPair(): Promise<{ publicKey: string; privateKey: CryptoKey }> {
-  const keys = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, false, ["deriveKey"]);
+  const keys = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, false, ["deriveBits"]);
   const raw = new Uint8Array(await crypto.subtle.exportKey("raw", keys.publicKey));
   const publicKey = btoa(String.fromCharCode(...raw)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
   return { publicKey, privateKey: keys.privateKey };
 }
 
-export async function deriveUacKey(privateKey: CryptoKey, publicKey: string): Promise<CryptoKey> {
-  const raw = Uint8Array.from(atob(publicKey.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+const UAC_HKDF_SALT = new Uint8Array(32);
+
+export async function deriveUacKey(
+  privateKey: CryptoKey,
+  remotePublicKey: string,
+  sessionId?: string,
+): Promise<CryptoKey> {
+  const raw = Uint8Array.from(atob(remotePublicKey.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
   const remote = await crypto.subtle.importKey("raw", raw, { name: "ECDH", namedCurve: "P-256" }, false, []);
+  const sharedBits = await crypto.subtle.deriveBits({ name: "ECDH", public: remote }, privateKey, 256);
+  const ikm = await crypto.subtle.importKey("raw", sharedBits, "HKDF", false, ["deriveKey"]);
+  const info = new TextEncoder().encode(sessionId ? `myscreen-uac-v1:${sessionId}` : "myscreen-uac-v1");
   return crypto.subtle.deriveKey(
-    { name: "ECDH", public: remote }, privateKey, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"],
+    { name: "HKDF", hash: "SHA-256", salt: UAC_HKDF_SALT, info },
+    ikm,
+    { name: "AES-GCM", length: 256 },
+    false,
+    ["encrypt", "decrypt"],
   );
 }
 

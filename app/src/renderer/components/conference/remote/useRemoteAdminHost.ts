@@ -1,4 +1,4 @@
-import { RoomEvent, type Room } from "livekit-client";
+import { ConnectionState, RoomEvent, type Room } from "livekit-client";
 import { useEffect, useState } from "react";
 import type { RemoteAdminEvent } from "@shared/ipc";
 import { ATTR_UAC, MAX_UAC_FRAME_BYTES, TOPIC_CTL, TOPIC_UAC_FRAME, encodeCtl } from "@shared/remote/protocol";
@@ -26,7 +26,7 @@ export function useRemoteAdminHost(room: Room): boolean {
     let announced: number | null = null;
     let secure = false;
     let sending = false;
-    let connected = true;
+    let connected = room.state === ConnectionState.Connected;
     let desktopEpoch = 0;
 
     function showWaiting(value: boolean) {
@@ -38,6 +38,8 @@ export function useRemoteAdminHost(room: Room): boolean {
       announced = null;
       desktopEpoch++;
       context?.clearRect(0, 0, canvas.width, canvas.height);
+      canvas.width = 0;
+      canvas.height = 0;
     }
 
     function close() {
@@ -56,15 +58,25 @@ export function useRemoteAdminHost(room: Room): boolean {
       const frame = pending;
       pending = null;
       const epoch = desktopEpoch;
-      const active = () => connected && secure && viewer === target && epoch === desktopEpoch
-        && room.remoteParticipants.get(viewer.identity)?.sid === viewer.sid;
+      const active = () =>
+        connected &&
+        room.state === ConnectionState.Connected &&
+        secure &&
+        viewer === target &&
+        epoch === desktopEpoch &&
+        room.remoteParticipants.get(viewer.identity)?.sid === viewer.sid;
       try {
         const sessionKeys = await keys;
         if (!active()) return;
         if (!sessionKeys) throw new Error("Chave do vídeo protegido indisponível");
         canvas.width = frame.width;
         canvas.height = frame.height;
-        context.putImageData(new ImageData(new Uint8ClampedArray(frame.rgba), frame.width, frame.height), 0, 0);
+        const rgba = new Uint8ClampedArray(
+          frame.rgba.buffer as ArrayBuffer,
+          frame.rgba.byteOffset,
+          frame.rgba.byteLength,
+        );
+        context.putImageData(new ImageData(rgba, frame.width, frame.height), 0, 0);
         const image = await jpeg(canvas);
         if (!image || image.size > MAX_UAC_FRAME_BYTES - 28 || !active()) return;
         const bytes = await encryptUacFrame(sessionKeys.key, viewer.sessionId, frame.generation, await image.arrayBuffer());
@@ -99,14 +111,18 @@ export function useRemoteAdminHost(room: Room): boolean {
 
     const off = bridge.onAdmin((event) => {
       if (event.t === "authorized") {
-        if (!connected || !context) {
+        if ((!connected && room.state !== ConnectionState.Connected) || !context) {
           bridge.stopAdmin();
           return;
         }
+        connected = true;
         close();
         target = event;
         keys = createUacKeyPair()
-          .then(async ({ privateKey, publicKey }) => ({ key: await deriveUacKey(privateKey, event.publicKey), publicKey }))
+          .then(async ({ privateKey, publicKey }) => ({
+            key: await deriveUacKey(privateKey, event.publicKey, event.sessionId),
+            publicKey,
+          }))
           .catch(() => null);
         setAuthorized(true);
         return;
@@ -143,6 +159,7 @@ export function useRemoteAdminHost(room: Room): boolean {
     };
     room.on(RoomEvent.ParticipantConnected, peerChanged)
       .on(RoomEvent.ParticipantDisconnected, peerChanged)
+      .on(RoomEvent.Connected, reconnected)
       .on(RoomEvent.Reconnecting, lost)
       .on(RoomEvent.SignalReconnecting, lost)
       .on(RoomEvent.Disconnected, lost)
@@ -152,6 +169,7 @@ export function useRemoteAdminHost(room: Room): boolean {
       lost();
       room.off(RoomEvent.ParticipantConnected, peerChanged)
         .off(RoomEvent.ParticipantDisconnected, peerChanged)
+        .off(RoomEvent.Connected, reconnected)
         .off(RoomEvent.Reconnecting, lost)
         .off(RoomEvent.SignalReconnecting, lost)
         .off(RoomEvent.Disconnected, lost)

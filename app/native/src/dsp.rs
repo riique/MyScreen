@@ -30,6 +30,11 @@ impl Default for Agc {
     }
 }
 
+#[inline]
+fn sanitize(x: f32) -> f32 {
+    if x.is_finite() { x } else { 0.0 }
+}
+
 impl Agc {
     pub const TARGET_DB: f32 = -16.0;
     pub const MIN_DB: f32 = -6.0;
@@ -41,13 +46,21 @@ impl Agc {
     }
 
     pub fn process(&mut self, block: &mut [f32]) {
-        if block.is_empty() {
+        let frames = block.len() / CHANNELS;
+        if frames == 0 {
             return;
         }
-        let block_ms = (block.len() / CHANNELS) as f32 * 1000.0 / SAMPLE_RATE as f32;
+        for v in block.iter_mut() {
+            if !v.is_finite() {
+                *v = 0.0;
+            }
+        }
+        let block_ms = frames as f32 * 1000.0 / SAMPLE_RATE as f32;
         let ms = block.iter().map(|v| v * v).sum::<f32>() / block.len() as f32;
-        let a = (-block_ms / 300.0).exp();
-        self.env = self.env * a + ms * (1.0 - a);
+        if ms.is_finite() {
+            let a = (-block_ms / 300.0).exp();
+            self.env = self.env * a + ms * (1.0 - a);
+        }
 
         let old = self.gain_db;
         if self.env > Self::SILENCE {
@@ -60,7 +73,6 @@ impl Agc {
 
         // Interpola o ganho dentro do bloco: sem degrau a cada 10 ms (zíper).
         let (g0, g1) = (db_to_lin(old), db_to_lin(self.gain_db));
-        let frames = block.len() / CHANNELS;
         for (i, frame) in block.chunks_exact_mut(CHANNELS).enumerate() {
             let g = g0 + (g1 - g0) * (i as f32 + 1.0) / frames as f32;
             for v in frame {
@@ -77,6 +89,9 @@ pub fn db_to_lin(db: f32) -> f32 {
 /// Limitador suave: abaixo de 0.8 passa intacto; acima, curva até no máximo
 /// 1.0. Deixa subir o volume sem o estalo de corte nos picos (explosões, bumbo).
 pub fn soft_limit(x: f32) -> f32 {
+    if !x.is_finite() {
+        return 0.0;
+    }
     const KNEE: f32 = 0.8;
     let a = x.abs();
     if a <= KNEE {
@@ -95,28 +110,52 @@ pub fn soft_limit(x: f32) -> f32 {
 /// 0 dBFS. Ordem WAVE: FL FR FC LFE BL BR SL SR.
 pub fn downmix(f: &[f32]) -> (f32, f32) {
     const H: f32 = std::f32::consts::FRAC_1_SQRT_2;
+    let s = |i: usize| sanitize(f[i]);
     match f.len() {
         0 => (0.0, 0.0),
-        1 => (f[0], f[0]),
-        2..=4 => (f[0], f[1]),
-        6 => (f[0] + H * (f[2] + f[4]), f[1] + H * (f[2] + f[5])),
-        8 => (f[0] + H * (f[2] + f[4] + f[6]), f[1] + H * (f[2] + f[5] + f[7])),
-        _ => (f[0], f[1]),
+        1 => {
+            let m = s(0);
+            (m, m)
+        }
+        2 => (s(0), s(1)),
+        // 3.0: FL FR FC
+        3 => {
+            let c = H * s(2);
+            (s(0) + c, s(1) + c)
+        }
+        // Quad (4.0): FL FR BL BR
+        4 => (s(0) + H * s(2), s(1) + H * s(3)),
+        // 5.0: FL FR FC BL BR
+        5 => (s(0) + H * (s(2) + s(3)), s(1) + H * (s(2) + s(4))),
+        // 5.1: FL FR FC LFE BL BR
+        6 => (s(0) + H * (s(2) + s(4)), s(1) + H * (s(2) + s(5))),
+        // 6.1: FL FR FC LFE BC SL SR
+        7 => (
+            s(0) + H * (s(2) + s(4) + s(5)),
+            s(1) + H * (s(2) + s(4) + s(6)),
+        ),
+        // 7.1: FL FR FC LFE BL BR SL SR
+        8 => (
+            s(0) + H * (s(2) + s(4) + s(6)),
+            s(1) + H * (s(2) + s(5) + s(7)),
+        ),
+        _ => (s(0), s(1)),
     }
 }
 
 /// Aplica normalização (se ligada), ganho manual e limitador, e empacota em
 /// s16le intercalado. Devolve o pacote e o pico (0..1) para o medidor.
 pub fn render_packet(block: &mut [f32], agc: Option<&mut Agc>, gain: f32) -> (Vec<u8>, f32) {
+    let gain = if gain.is_finite() { gain } else { 1.0 };
     if let Some(agc) = agc {
         agc.process(block);
     }
     let mut peak = 0f32;
     let mut out = Vec::with_capacity(block.len() * 2);
     for &v in block.iter() {
-        let v = soft_limit(v * gain);
+        let v = soft_limit(sanitize(v) * gain);
         peak = peak.max(v.abs());
-        out.extend_from_slice(&((v * 32767.0) as i16).to_le_bytes());
+        out.extend_from_slice(&((v * 32767.0).round() as i16).to_le_bytes());
     }
     (out, peak)
 }
@@ -219,6 +258,54 @@ mod tests {
     }
 
     #[test]
+    fn downmix_multicanal_3_4_5_7() {
+        let h = std::f32::consts::FRAC_1_SQRT_2;
+        // 3.0: FL FR FC
+        let (l, r) = downmix(&[0.1, 0.2, 0.4]);
+        assert!((l - (0.1 + h * 0.4)).abs() < 1e-6);
+        assert!((r - (0.2 + h * 0.4)).abs() < 1e-6);
+        // 4.0 (Quad): FL FR BL BR
+        let (l, r) = downmix(&[0.1, 0.2, 0.3, 0.5]);
+        assert!((l - (0.1 + h * 0.3)).abs() < 1e-6);
+        assert!((r - (0.2 + h * 0.5)).abs() < 1e-6);
+        // 5.0: FL FR FC BL BR
+        let (l, r) = downmix(&[0.1, 0.2, 0.3, 0.4, 0.5]);
+        assert!((l - (0.1 + h * (0.3 + 0.4))).abs() < 1e-6);
+        assert!((r - (0.2 + h * (0.3 + 0.5))).abs() < 1e-6);
+        // 6.1 (7 canais): FL FR FC LFE BC SL SR — LFE fica de fora.
+        let (l, r) = downmix(&[0.1, 0.2, 0.3, 0.9, 0.4, 0.5, 0.6]);
+        assert!((l - (0.1 + h * (0.3 + 0.4 + 0.5))).abs() < 1e-6);
+        assert!((r - (0.2 + h * (0.3 + 0.4 + 0.6))).abs() < 1e-6);
+    }
+
+    #[test]
+    fn resiste_a_nan_e_infinito() {
+        assert_eq!(soft_limit(f32::NAN), 0.0);
+        assert_eq!(soft_limit(f32::INFINITY), 0.0);
+        assert_eq!(soft_limit(f32::NEG_INFINITY), 0.0);
+
+        let (l, r) = downmix(&[f32::NAN, 0.2, f32::INFINITY, 0.9, f32::NEG_INFINITY, 0.4]);
+        assert!(l.is_finite() && r.is_finite());
+        assert_eq!(l, 0.0);
+        assert!((r - (0.2 + std::f32::consts::FRAC_1_SQRT_2 * 0.4)).abs() < 1e-6);
+
+        let mut agc = Agc::new();
+        let mut dirty = vec![f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 1e30, -1e30, 0.1];
+        let (bytes, peak) = render_packet(&mut dirty, Some(&mut agc), 1.0);
+        assert!(agc.gain_db.is_finite());
+        assert!(agc.env.is_finite());
+        assert!(peak.is_finite() && peak <= 1.0);
+        assert_eq!(bytes.len(), dirty.len() * 2);
+
+        // Depois de um bloco corrompido, o AGC continua convergindo normalmente.
+        for _ in 0..500 {
+            let mut block = tone(0.05, FRAMES_PER_PACKET);
+            agc.process(&mut block);
+        }
+        assert!(agc.gain_db.is_finite() && agc.env.is_finite());
+    }
+
+    #[test]
     fn packet_is_10ms_of_s16_stereo() {
         assert_eq!(PACKET_BYTES, 1920);
         let mut block = vec![0.5f32; FRAMES_PER_PACKET * CHANNELS];
@@ -226,7 +313,7 @@ mod tests {
         assert_eq!(bytes.len(), PACKET_BYTES);
         assert!((peak - 0.5).abs() < 1e-6);
         let first = i16::from_le_bytes([bytes[0], bytes[1]]);
-        assert_eq!(first, (0.5f32 * 32767.0) as i16);
+        assert_eq!(first, (0.5f32 * 32767.0).round() as i16);
     }
 
     #[test]

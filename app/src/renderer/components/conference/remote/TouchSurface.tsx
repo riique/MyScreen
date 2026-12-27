@@ -18,11 +18,11 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { RichClipboard } from "@shared/ipc";
 import { contentRect } from "@shared/remote/geometry";
 import { KEYMAP, scancodeFor } from "@shared/remote/keymap";
-import { COORD_MAX, clipChunks, type InputEvent } from "@shared/remote/protocol";
+import { COORD_MAX, MAX_CLIP_BYTES, clipChunks, type InputEvent } from "@shared/remote/protocol";
 import { cn } from "@/lib/utils";
 import { PEER_COLOR, SELF_COLOR, ripple } from "./ControlOverlay";
 import { TouchControl, diffTyped, type TouchMode } from "./touchControl";
-import type { PeerPointer, ViewerState } from "./useRemoteControlViewer";
+import { useRemoteRtt, type PeerPointer, type RttStore, type ViewerState } from "./useRemoteControlViewer";
 
 const MODE_KEY = "myscreen:touch-mode";
 /** Parado este tempo, o cursor da outra pessoa some. */
@@ -76,6 +76,7 @@ function readMode(android: boolean): TouchMode {
  */
 export function TouchSurface({
   state,
+  rtt,
   android,
   fullscreen,
   send,
@@ -87,11 +88,12 @@ export function TouchSurface({
   onAdmin,
 }: {
   state: Extract<ViewerState, { phase: "active" }>;
+  rtt: RttStore;
   /** Do outro lado há um celular ou tablet Android. */
   android: boolean;
   fullscreen: boolean;
   send: (ev: InputEvent) => void;
-  sendClip: (clip: RichClipboard) => Promise<void>;
+  sendClip: (clip: RichClipboard) => Promise<boolean>;
   onPeerPointer: (fn: (p: PeerPointer) => void) => () => void;
   onFullscreen: () => void;
   /** Mostra os controles da chamada por um instante. */
@@ -341,16 +343,44 @@ export function TouchSurface({
     field.setSelectionRange(FILLER.length, FILLER.length);
   };
 
+  const sessionIdRef = useRef(state.sessionId);
+  sessionIdRef.current = state.sessionId;
+  const activeRef = useRef(true);
+  useEffect(() => {
+    activeRef.current = true;
+    return () => {
+      activeRef.current = false;
+    };
+  }, []);
+
   /** O que está copiado aqui vai para lá, e já é colado. */
   const [pasting, setPasting] = useState(false);
   const paste = async () => {
     if (pasting) return;
+    const sessionId = sessionIdRef.current;
     setPasting(true);
     try {
       const clip = await window.myscreen.remote.readClipboardRich(null);
-      if (clip.kind === "text") for (const chunk of clipChunks(clip.text) ?? []) sendRef.current(chunk);
-      else if (clip.kind !== "empty" && clip.kind !== "same") await sendClip(clip);
-      if (clip.kind === "empty" || clip.kind === "same" || clip.kind === "unsupported") return;
+      if (!activeRef.current || sessionIdRef.current !== sessionId) return;
+      if (clip.kind === "empty" || clip.kind === "same") return;
+      if (clip.kind === "text") {
+        const chunks = clipChunks(clip.text);
+        if (chunks === null) {
+          if (clip.text.length > 0) {
+            void sendClip({
+              kind: "unsupported",
+              key: clip.key,
+              message: `Texto grande demais para colar (limite de ${Math.round(MAX_CLIP_BYTES / 1024)} KB).`,
+            });
+          }
+          return;
+        }
+        for (const chunk of chunks) sendRef.current(chunk);
+      } else {
+        const delivered = await sendClip(clip);
+        if (!delivered) return;
+      }
+      if (!activeRef.current || sessionIdRef.current !== sessionId) return;
       key("ControlLeft", true);
       key("KeyV", true);
       key("KeyV", false);
@@ -472,7 +502,7 @@ export function TouchSurface({
         >
           {barOpen ? (
             <>
-              {fullscreen ? <RoundTrip ms={state.rttMs} className="px-2 text-white/70" /> : null}
+              {fullscreen ? <RoundTrip rtt={rtt} className="px-2 text-white/70" /> : null}
               <BarButton label={mode === "touch" ? "Usar como touchpad" : "Usar o toque direto"} onClick={chooseMode}>
                 {mode === "touch" ? <Hand {...ICON} /> : <MousePointer2 {...ICON} />}
               </BarButton>
@@ -601,7 +631,8 @@ export function AndroidKeys({ send, small = false }: { send: (ev: InputEvent) =>
 }
 
 /** Ida e volta da rede, medida. */
-function RoundTrip({ ms, className }: { ms: number | null; className: string }) {
+function RoundTrip({ rtt, className }: { rtt: RttStore; className: string }) {
+  const ms = useRemoteRtt(rtt);
   return (
     <span
       className={cn("shrink-0 text-[0.75rem] whitespace-nowrap tabular-nums", className)}
@@ -613,12 +644,18 @@ function RoundTrip({ ms, className }: { ms: number | null; className: string }) 
 }
 
 /** No cabeçalho da sala: de quem é a tela que você está mexendo. */
-export function ControllingLabel({ state }: { state: Extract<ViewerState, { phase: "active" }> }) {
+export function ControllingLabel({
+  state,
+  rtt,
+}: {
+  state: Extract<ViewerState, { phase: "active" }>;
+  rtt: RttStore;
+}) {
   return (
     <div role="status" className="flex min-w-0 items-center gap-2 pr-1 text-[0.8125rem] text-ink">
       <MousePointer2 size={14} strokeWidth={2} aria-hidden className="shrink-0 text-ink-2" />
       <span className="truncate font-medium">Tela de {state.targetName}</span>
-      <RoundTrip ms={state.rttMs} className="text-ink-3" />
+      <RoundTrip rtt={rtt} className="text-ink-3" />
     </div>
   );
 }
