@@ -101,6 +101,8 @@ const audio: DesktopBridge["audio"] = {
   onLevel: audioLevel.on,
   onLost: audioLost.on,
   onError: () => () => {},
+  defaultOutputName: async () => "",
+  onDefaultOutputChanged: () => () => {},
 };
 
 // ---------------------------------------------------------------- tela

@@ -2,9 +2,15 @@ import { MOBILE, SYSTEM_NAME, SYSTEM_SOUND } from "@/lib/device";
 
 import { ArrowRight, Mic, MicOff, Video, VideoOff, Volume2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { mobileAudioInputs, type MediaPrefs } from "@shared/media";
+import {
+  mobileAudioInputs,
+  normalizeAudioOutputPref,
+  type MediaPrefs,
+} from "@shared/media";
 import { Button, Field, Select, Sheet, Stamp, inputClass } from "@/components/sheet";
+import { supportsAudioOutputChange, useAudioOutputList } from "@/lib/audioOutput";
 import { writeMediaPrefs } from "@/lib/storage";
+import { playCallCue } from "./callSounds";
 
 /** O VU empurra estado para o React a 10 Hz; 60 Hz de re-render é caro e invisível. */
 const METER_THROTTLE_MS = 100;
@@ -18,6 +24,7 @@ export interface GreenRoomJoinConfig {
   videoEnabled: boolean;
   audioDeviceId?: string;
   videoDeviceId?: string;
+  audioOutputId?: string;
 }
 
 interface GreenRoomProps {
@@ -88,9 +95,12 @@ export function GreenRoom({
 
   const [audioDevices, setAudioDevices] = useState<MediaDeviceInfo[]>([]);
   const [videoDevices, setVideoDevices] = useState<MediaDeviceInfo[]>([]);
+  const canSelectOutput = supportsAudioOutputChange();
+  const { outputs: outputDevices, defaultLabel: defaultOutputLabel, nativeHint: outputHint } = useAudioOutputList();
   /** "" = o padrão do Windows. */
   const [selectedAudioId, setSelectedAudioId] = useState(initialMedia?.audioInputId ?? "");
   const [selectedVideoId, setSelectedVideoId] = useState(initialMedia?.videoInputId ?? "");
+  const [selectedOutputId, setSelectedOutputId] = useState(normalizeAudioOutputPref(initialMedia?.audioOutputId));
 
   const [audioProblem, setAudioProblem] = useState<DeviceProblem | null>(null);
   const [videoProblem, setVideoProblem] = useState<DeviceProblem | null>(null);
@@ -274,6 +284,7 @@ export function GreenRoom({
 
     const audioDeviceId = selectedDeviceId(selectedAudioId, audioDevices);
     const videoDeviceId = selectedDeviceId(selectedVideoId, videoDevices);
+    const audioOutputId = canSelectOutput ? selectedDeviceId(selectedOutputId, outputDevices) : undefined;
     const entered =
       (await onJoin({
         nickname: nickname.trim(),
@@ -283,6 +294,7 @@ export function GreenRoom({
         videoEnabled: camLive,
         audioDeviceId,
         videoDeviceId,
+        audioOutputId,
       })) === true;
 
     if (!entered) {
@@ -292,6 +304,7 @@ export function GreenRoom({
     writeMediaPrefs({
       ...(audioDeviceId ? { audioInputId: audioDeviceId } : {}),
       ...(videoDeviceId ? { videoInputId: videoDeviceId } : {}),
+      ...(canSelectOutput ? { audioOutputId: audioOutputId ?? "" } : {}),
     });
   }
 
@@ -467,6 +480,43 @@ export function GreenRoom({
                 ))}
               </Select>
             </Field>
+
+            {canSelectOutput ? (
+              <Field label="Saída de áudio (alto-falante)" htmlFor="greenroom-output-device">
+                <div className="flex gap-2">
+                  <Select
+                    id="greenroom-output-device"
+                    value={outputDevices.some((d) => d.deviceId === selectedOutputId) ? selectedOutputId : ""}
+                    onChange={(e) => {
+                      const next = normalizeAudioOutputPref(e.target.value);
+                      setSelectedOutputId(next);
+                      writeMediaPrefs({ audioOutputId: next });
+                    }}
+                    disabled={joining}
+                    className="min-w-0 flex-1"
+                  >
+                    <option value="">
+                      {defaultOutputLabel ? `Padrão do ${SYSTEM_NAME} (${defaultOutputLabel})` : `Padrão do ${SYSTEM_NAME}`}
+                    </option>
+                    {outputDevices.map((d) => (
+                      <option key={d.deviceId} value={d.deviceId}>
+                        {d.label || `Alto-falante ${d.deviceId.slice(0, 4)}`}
+                      </option>
+                    ))}
+                  </Select>
+                  <button
+                    type="button"
+                    disabled={joining}
+                    title="Tocar som de teste na saída selecionada"
+                    aria-label="Testar saída de áudio"
+                    onClick={() => void playCallCue("join", selectedOutputId || undefined, outputHint)}
+                    className="inline-flex shrink-0 items-center justify-center border border-rule-2 px-3 text-[0.8125rem] font-medium text-ink transition-colors hover:bg-band disabled:opacity-50 [border-radius:var(--radius-cell)]"
+                  >
+                    <Volume2 size={15} strokeWidth={1.75} aria-hidden className="text-ink-2" />
+                  </button>
+                </div>
+              </Field>
+            ) : null}
           </div>
 
           <Button

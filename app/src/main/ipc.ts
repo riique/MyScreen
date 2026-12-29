@@ -1,6 +1,6 @@
 import { app, ipcMain, session, shell } from "electron";
 import type { SharingState, SystemAudioMode, ThemePreference } from "../shared/ipc";
-import { audioCapabilities, startAudio, stopAudio, updateAudio } from "./audio";
+import { audioCapabilities, defaultAudioOutputName, startAudio, stopAudio, updateAudio } from "./audio";
 import { listCaptureSources, listScreens, selectCaptureSource } from "./capture";
 import { busyShortcut, consumePendingRoom, notify, refreshShortcuts, setRoomState } from "./integration";
 import { logsDir } from "./log";
@@ -221,6 +221,7 @@ export function registerIpc(): void {
 
   // --- som do sistema
   handle("audio:capabilities", () => audioCapabilities());
+  handle("audio:defaultOutputName", () => defaultAudioOutputName());
   handle("audio:start", (event, id, mode, raw) => {
     const opts = asObject(raw, "options");
     return startAudio(event.sender, asString(id, "id", 64), parseAudioMode(mode), {

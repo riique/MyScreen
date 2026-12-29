@@ -7,6 +7,7 @@ pub mod capture;
 pub mod dsp;
 pub mod elevate;
 pub mod input;
+pub mod output_watch;
 pub mod topmost;
 
 use std::sync::atomic::Ordering;
@@ -477,4 +478,28 @@ pub fn pin_topmost(hwnd: i64) -> Result<()> {
 #[napi]
 pub fn unpin_topmost(hwnd: i64) {
     topmost::sys::unpin(hwnd as isize);
+}
+
+// ---------------------------------------------------------------- saída padrão do Windows
+
+type OutputNameFn = ThreadsafeFunction<String, (), String, Status, false, false, 16>;
+
+/// Escuta trocas no dispositivo de saída padrão do Windows (`IMMNotificationClient`).
+/// `onChange` recebe o nome amigável da nova saída padrão (ou vazio se indisponível).
+#[napi]
+pub fn start_audio_output_watch(on_change: Function<String, ()>) -> Result<()> {
+    let tsfn: OutputNameFn = on_change
+        .build_threadsafe_function::<String>()
+        .callee_handled::<false>()
+        .max_queue_size::<16>()
+        .build()?;
+    output_watch::sys::start(Box::new(move |name| {
+        let _ = tsfn.call(name, ThreadsafeFunctionCallMode::NonBlocking);
+    }))
+    .map_err(Error::from_reason)
+}
+
+#[napi]
+pub fn stop_audio_output_watch() {
+    output_watch::sys::stop();
 }

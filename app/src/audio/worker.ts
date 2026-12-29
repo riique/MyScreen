@@ -18,10 +18,14 @@ type Native = {
     stop(): void;
   };
   pidFromHwnd(hwnd: number): number;
+  startAudioOutputWatch?: (onChange: (deviceName: string) => void) => void;
+  stopAudioOutputWatch?: () => void;
 };
 
 type Command =
   | { type: "probe"; reqId: number; nativePath: string }
+  | { type: "watch-output"; nativePath: string }
+  | { type: "unwatch-output" }
   | {
       type: "start";
       reqId: number;
@@ -43,6 +47,7 @@ let capture: InstanceType<Native["SystemAudioCapture"]> | null = null;
 let port: MessagePortMain | null = null;
 let paused = false;
 let levelTimer: ReturnType<typeof setInterval> | null = null;
+let outputWatching = false;
 
 function loadNative(path: string): void {
   if (native || nativeError) return;
@@ -118,12 +123,42 @@ function start(cmd: Extract<Command, { type: "start" }>, newPort: MessagePortMai
   parent.postMessage({ type: "started", reqId: cmd.reqId });
 }
 
+function startOutputWatch(nativePath: string): void {
+  if (outputWatching) return;
+  loadNative(nativePath);
+  if (!native?.startAudioOutputWatch) return;
+  try {
+    native.startAudioOutputWatch((name) => {
+      parent.postMessage({ type: "default-output-changed", name });
+    });
+    outputWatching = true;
+  } catch {
+    // Máquinas sem serviço de áudio (ex.: CI) seguem só com o `devicechange` do Chromium.
+  }
+}
+
+function stopOutputWatch(): void {
+  if (!outputWatching) return;
+  outputWatching = false;
+  try {
+    native?.stopAudioOutputWatch?.();
+  } catch {
+    // Melhor-esforço no encerramento.
+  }
+}
+
 parent.on("message", (event) => {
   const cmd = event.data as Command;
   switch (cmd.type) {
     case "probe":
       loadNative(cmd.nativePath);
       parent.postMessage({ type: "probe", reqId: cmd.reqId, ok: native !== null, error: nativeError });
+      break;
+    case "watch-output":
+      startOutputWatch(cmd.nativePath);
+      break;
+    case "unwatch-output":
+      stopOutputWatch();
       break;
     case "start":
       start(cmd, event.ports[0]);

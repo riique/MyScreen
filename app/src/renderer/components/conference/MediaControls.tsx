@@ -49,6 +49,8 @@ export interface MediaControlsProps {
   extra?: ReactNode;
   /** Logo depois do botão de compartilhar, com a tela no ar (trocar de tela). */
   shareExtra?: ReactNode;
+  /** Seletor rápido de alto-falante no grupo de voz e vídeo. */
+  outputControl?: ReactNode;
 }
 
 export function MediaControls({
@@ -69,6 +71,7 @@ export function MediaControls({
   onLeave,
   extra,
   shareExtra,
+  outputControl,
 }: MediaControlsProps) {
   return (
     <div className="flex flex-wrap items-center justify-center gap-2.5 max-sm:gap-1.5">
@@ -89,6 +92,7 @@ export function MediaControls({
         >
           {isCamOn ? <Video {...ICON} /> : <VideoOff {...ICON} />}
         </DockButton>
+        {outputControl}
       </Group>
 
       <Group>

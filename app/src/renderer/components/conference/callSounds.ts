@@ -1,5 +1,6 @@
 import { ConnectionState, ParticipantKind, RoomEvent, type RemoteParticipant, type Room } from "livekit-client";
 import { useEffect } from "react";
+import { applyAudioContextSink, resolveSinkForContext, type SinkAudioContext } from "@/lib/audioOutput";
 
 /**
  * Sons de entrada e saída da chamada.
@@ -26,16 +27,14 @@ const COALESCE_MS = 400;
 const LEAVE_CONFIRM_MS = 250;
 const RECONCILE_MS = 1500;
 
-type SinkContext = AudioContext & { sinkId?: string; setSinkId?: (id: string) => Promise<void> };
-
 const IDLE_SUSPEND_MS = 2000;
 
-let sharedCtx: SinkContext | null = null;
+let sharedCtx: SinkAudioContext | null = null;
 let idleTimer: ReturnType<typeof setTimeout> | null = null;
 // Fora do hook: se a sala remontar, o mesmo som não toca duas vezes seguidas.
 const lastPlayed: Record<CallCue, number> = { join: 0, leave: 0 };
 
-function audioContext(): SinkContext | null {
+function audioContext(): SinkAudioContext | null {
   if (typeof window === "undefined") return null;
   if (sharedCtx && sharedCtx.state !== "closed") return sharedCtx;
   const Ctor =
@@ -43,11 +42,17 @@ function audioContext(): SinkContext | null {
     (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
   if (!Ctor) return null;
   try {
-    sharedCtx = new Ctor({ latencyHint: "interactive" }) as SinkContext;
+    sharedCtx = new Ctor({ latencyHint: "interactive" }) as SinkAudioContext;
   } catch {
     return null;
   }
   return sharedCtx;
+}
+
+/** Atualiza na hora a saída usada pelos avisos sonoros, se o contexto já existir. */
+export function syncCallSoundsSink(sinkId: string): void {
+  if (!sharedCtx || sharedCtx.state === "closed") return;
+  void applyAudioContextSink(sharedCtx, sinkId).catch(() => {});
 }
 
 function tone(ctx: AudioContext, out: AudioNode, freq: number, start: number, length: number) {
@@ -79,7 +84,7 @@ function tone(ctx: AudioContext, out: AudioNode, freq: number, start: number, le
 }
 
 /** Toca o som na saída de áudio escolhida para a chamada. Falhas são silenciosas: é só um aviso. */
-export async function playCallCue(cue: CallCue, sinkId?: string): Promise<void> {
+export async function playCallCue(cue: CallCue, sinkId?: string, preferredDefaultName?: string): Promise<void> {
   const ctx = audioContext();
   if (!ctx) return;
   if (idleTimer !== null) {
@@ -87,10 +92,8 @@ export async function playCallCue(cue: CallCue, sinkId?: string): Promise<void> 
     idleTimer = null;
   }
   try {
-    const targetSink = !sinkId || sinkId === "default" ? "" : sinkId;
-    if (ctx.setSinkId && (ctx.sinkId ?? "") !== targetSink) {
-      await ctx.setSinkId(targetSink).catch(() => {});
-    }
+    const targetSink = await resolveSinkForContext(sinkId, preferredDefaultName);
+    await applyAudioContextSink(ctx, targetSink).catch(() => {});
     if (ctx.state === "suspended") await ctx.resume();
     if (ctx.state !== "running") return;
   } catch {

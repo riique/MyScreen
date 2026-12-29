@@ -1,13 +1,21 @@
-import { Eye, EyeOff, KeyRound, Lock, X } from "lucide-react";
-import { INSTALL_LABEL, MOBILE, THIS_DEVICE } from "@/lib/device";
+import { Eye, EyeOff, KeyRound, Lock, Volume2, X } from "lucide-react";
+import { INSTALL_LABEL, MOBILE, SYSTEM_NAME, THIS_DEVICE } from "@/lib/device";
 import { ControlPermissionSteps } from "@/components/conference/remote/ControlPermission";
-import { useEffect, useRef, useState } from "react";
+import { playCallCue } from "@/components/conference/callSounds";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { AppSettings, ShortcutAction, UpdateStatus } from "@shared/ipc";
+import {
+  DEFAULT_MEDIA_PREFS,
+  mobileAudioInputs,
+  normalizeAudioOutputPref,
+  type MediaPrefs,
+} from "@shared/media";
 import { DEFAULT_SHORTCUTS, SHORTCUT_ACTIONS, SHORTCUT_LABEL, shortcutFromKey } from "@shared/shortcuts";
 import { UNATTENDED_PASSWORD_MAX, UNATTENDED_PASSWORD_MIN } from "@shared/remote/unattendedAuth";
-import { Button, CheckCell, Field, inputClass } from "@/components/sheet";
+import { Button, CheckCell, Field, Select, inputClass } from "@/components/sheet";
 import { ThemeGallery } from "@/components/ThemeGallery";
 import { DownloadFacts, ProgressBar } from "@/components/UpdateProgress";
+import { supportsAudioOutputChange, useAudioOutputList } from "@/lib/audioOutput";
 import { setThemeChoice, setThemeFx, useThemeState } from "@/lib/theme";
 import { THEMES } from "@/lib/themes";
 import { setServerUrlCache } from "@/platform";
@@ -15,11 +23,12 @@ import { setServerUrlCache } from "@/platform";
 /** Como a pessoa controlada encerra na hora. */
 const STOP_HINT = MOBILE ? "“Parar” no topo da tela ou na notificação encerra na hora" : "Ctrl+Alt+Shift+S encerra na hora";
 
-type Section = "tema" | "servidor" | "atalhos" | "controle" | "audios" | "updates";
+type Section = "tema" | "voz" | "servidor" | "atalhos" | "controle" | "audios" | "updates";
 
 const NAV: ({ heading: string } | { id: Section; label: string })[] = [
   { heading: "App" },
   { id: "tema", label: "Aparência" },
+  { id: "voz", label: "Voz e vídeo" },
   { id: "atalhos", label: MOBILE ? "Atalhos do teclado" : "Atalhos globais" },
   { id: "controle", label: "Controle remoto" },
   { id: "audios", label: "Áudios na chamada" },
@@ -93,6 +102,11 @@ export function AppSettingsDialog({ open, onClose }: { open: boolean; onClose: (
 
   async function toggleAutoDownload(on: boolean) {
     const r = await window.myscreen.settings.set({ autoDownloadUpdates: on });
+    if (r.ok) setSettings(r.data);
+  }
+
+  async function updateMedia(patch: Partial<MediaPrefs>) {
+    const r = await window.myscreen.settings.set({ media: patch });
     if (r.ok) setSettings(r.data);
   }
 
@@ -191,6 +205,14 @@ export function AppSettingsDialog({ open, onClose }: { open: boolean; onClose: (
                   />
                 </div>
               </>
+            ) : null}
+
+            {section === "voz" ? (
+              <VoiceAndVideoSection
+                media={settings?.media ?? DEFAULT_MEDIA_PREFS}
+                disabled={!settings}
+                onChange={(patch) => void updateMedia(patch)}
+              />
             ) : null}
 
             {section === "servidor" ? (
@@ -298,6 +320,150 @@ export function AppSettingsDialog({ open, onClose }: { open: boolean; onClose: (
             ) : null}
           </div>
         </div>
+      </div>
+    </div>
+  );
+}
+
+/** Dispositivos de áudio e vídeo e aprimoramentos do microfone. */
+function VoiceAndVideoSection({
+  media,
+  disabled,
+  onChange,
+}: {
+  media: MediaPrefs;
+  disabled: boolean;
+  onChange: (patch: Partial<MediaPrefs>) => void;
+}) {
+  const [audioInputs, setAudioInputs] = useState<MediaDeviceInfo[]>([]);
+  const [videoInputs, setVideoInputs] = useState<MediaDeviceInfo[]>([]);
+  const canSelectOutput = supportsAudioOutputChange();
+  const { outputs: audioOutputs, defaultLabel, nativeHint } = useAudioOutputList();
+
+  const loadInputs = useCallback(async () => {
+    try {
+      const list = await navigator.mediaDevices.enumerateDevices();
+      setAudioInputs(list.filter((d) => d.kind === "audioinput" && d.deviceId !== ""));
+      setVideoInputs(list.filter((d) => d.kind === "videoinput" && d.deviceId !== ""));
+    } catch {
+      // Sem permissão ou sem dispositivos.
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadInputs();
+    navigator.mediaDevices?.addEventListener?.("devicechange", loadInputs);
+    return () => navigator.mediaDevices?.removeEventListener?.("devicechange", loadInputs);
+  }, [loadInputs]);
+
+  const outputPref = normalizeAudioOutputPref(media.audioOutputId);
+  const selectedOutput = outputPref && audioOutputs.some((d) => d.deviceId === outputPref) ? outputPref : "";
+  const micList = MOBILE ? mobileAudioInputs(audioInputs) : audioInputs;
+  const selectedMic = media.audioInputId && micList.some((d) => d.deviceId === media.audioInputId) ? media.audioInputId : "";
+  const selectedCam = media.videoInputId && videoInputs.some((d) => d.deviceId === media.videoInputId) ? media.videoInputId : "";
+
+  return (
+    <div className="space-y-6">
+      <div className="space-y-4 bg-sheet p-5 [border-radius:var(--radius-sheet)]">
+        {canSelectOutput ? (
+          <Field
+            label="Saída de áudio (alto-falante)"
+            htmlFor="app-set-output"
+            hint="Em “Padrão do sistema”, o MyScreen acompanha automaticamente quando você troca o alto-falante ou fone no Windows, sem precisar reiniciar o app."
+          >
+            <div className="flex gap-2">
+              <Select
+                id="app-set-output"
+                disabled={disabled}
+                value={selectedOutput}
+                onChange={(e) => onChange({ audioOutputId: normalizeAudioOutputPref(e.target.value) })}
+                className="min-w-0 flex-1"
+              >
+                <option value="">
+                  {defaultLabel ? `Padrão do ${SYSTEM_NAME} (${defaultLabel})` : `Padrão do ${SYSTEM_NAME}`}
+                </option>
+                {audioOutputs.map((d) => (
+                  <option key={d.deviceId} value={d.deviceId}>
+                    {d.label || `Alto-falante (${d.deviceId.slice(0, 5)})`}
+                  </option>
+                ))}
+              </Select>
+              <Button
+                tone="secondary"
+                disabled={disabled}
+                onClick={() => void playCallCue("join", selectedOutput || undefined, nativeHint)}
+              >
+                <Volume2 size={15} strokeWidth={1.75} aria-hidden />
+                Testar som
+              </Button>
+            </div>
+          </Field>
+        ) : null}
+
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label={MOBILE ? "Microfone e saída de som" : "Microfone"} htmlFor="app-set-mic">
+            <Select
+              id="app-set-mic"
+              disabled={disabled || micList.length === 0}
+              value={selectedMic}
+              onChange={(e) => onChange({ audioInputId: e.target.value })}
+            >
+              <option value="">
+                {micList.length === 0 ? "Nenhum microfone encontrado" : `Padrão do ${SYSTEM_NAME}`}
+              </option>
+              {micList.map((d) => (
+                <option key={d.deviceId} value={d.deviceId}>
+                  {d.label || `Microfone (${d.deviceId.slice(0, 5)})`}
+                </option>
+              ))}
+            </Select>
+          </Field>
+
+          <Field label="Câmera" htmlFor="app-set-cam">
+            <Select
+              id="app-set-cam"
+              disabled={disabled || videoInputs.length === 0}
+              value={selectedCam}
+              onChange={(e) => onChange({ videoInputId: e.target.value })}
+            >
+              <option value="">
+                {videoInputs.length === 0 ? "Nenhuma câmera encontrada" : `Padrão do ${SYSTEM_NAME}`}
+              </option>
+              {videoInputs.map((d) => (
+                <option key={d.deviceId} value={d.deviceId}>
+                  {d.label || `Câmera (${d.deviceId.slice(0, 5)})`}
+                </option>
+              ))}
+            </Select>
+          </Field>
+        </div>
+      </div>
+
+      <div className="border-y border-rule bg-sheet [border-radius:var(--radius-sheet)]">
+        <CheckCell
+          name="app-set-echo"
+          checked={media.echoCancellation}
+          disabled={disabled}
+          onChange={(v) => onChange({ echoCancellation: v })}
+          label="Cancelamento de eco"
+          note="Evita retorno de áudio dos alto-falantes."
+        />
+        <CheckCell
+          name="app-set-noise"
+          checked={media.noiseSuppression}
+          disabled={disabled}
+          onChange={(v) => onChange({ noiseSuppression: v })}
+          label="Supressão de ruído de fundo"
+          note="Filtra digitação no teclado e barulhos ambientais."
+        />
+        <CheckCell
+          name="app-set-agc"
+          checked={media.autoGainControl}
+          disabled={disabled}
+          onChange={(v) => onChange({ autoGainControl: v })}
+          label="Ganho automático (AGC)"
+          note="Nivela o volume da sua voz automaticamente."
+        />
       </div>
     </div>
   );

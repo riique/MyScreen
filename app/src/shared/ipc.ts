@@ -307,6 +307,10 @@ export interface DesktopBridge {
     onLevel(cb: (level: AudioLevel) => void): () => void;
     onLost(cb: (message: string) => void): () => void;
     onError(cb: (message: string) => void): () => void;
+    /** Nome amigável da saída padrão atual do Windows (ou vazio se indisponível). */
+    defaultOutputName(): Promise<string>;
+    /** O Windows trocou o dispositivo de saída padrão (nome amigável, ou vazio). */
+    onDefaultOutputChanged(cb: (deviceName: string) => void): () => void;
   };
   room: {
     setState(state: RoomState): void;

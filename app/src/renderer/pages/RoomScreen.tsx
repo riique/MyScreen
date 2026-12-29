@@ -26,7 +26,10 @@ type Session = {
   identityProof: string | null;
   /** Só na memória: o refresh do token precisa dela, o disco nunca a vê. */
   password?: string;
-  media: Pick<GreenRoomJoinConfig, "audioEnabled" | "videoEnabled" | "audioDeviceId" | "videoDeviceId">;
+  media: Pick<
+    GreenRoomJoinConfig,
+    "audioEnabled" | "videoEnabled" | "audioDeviceId" | "videoDeviceId" | "audioOutputId"
+  >;
 };
 
 function Preparing() {
@@ -116,6 +119,7 @@ export function RoomScreen({ roomId, onLeave }: { roomId: string; onLeave: () =>
             videoEnabled: config.videoEnabled,
             audioDeviceId: config.audioDeviceId,
             videoDeviceId: config.videoDeviceId,
+            audioOutputId: config.audioOutputId,
           },
         });
         return true;
@@ -197,6 +201,7 @@ export function RoomScreen({ roomId, onLeave }: { roomId: string; onLeave: () =>
           initialVideoEnabled={session.media.videoEnabled}
           initialAudioDeviceId={session.media.audioDeviceId}
           initialVideoDeviceId={session.media.videoDeviceId}
+          initialAudioOutputId={session.media.audioOutputId}
           mediaPrefs={mediaPrefs ?? undefined}
           onMediaChange={rememberMedia}
           onLeave={onLeave}

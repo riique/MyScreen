@@ -129,6 +129,153 @@ export const DEFAULT_MEDIA_PREFS: MediaPrefs = {
   autoGainControl: true,
 };
 
+export type AudioOutputDevice = {
+  deviceId: string;
+  label: string;
+  groupId?: string;
+};
+
+/** Entradas virtuais do Chromium no Windows ("default" e "communications"). */
+export function isVirtualAudioDevice(deviceId: string): boolean {
+  return deviceId === "default" || deviceId === "communications";
+}
+
+/** Normaliza a preferência salva: "" e "default" significam "Padrão do sistema". */
+export function normalizeAudioOutputPref(id: string | undefined | null): string {
+  const trimmed = id?.trim() ?? "";
+  return trimmed === "" || trimmed === "default" ? "" : trimmed;
+}
+
+/** Lista de alto-falantes físicos (sem vazios, virtuais nem duplicados). */
+export function selectableAudioOutputs<T extends AudioOutputDevice>(devices: readonly T[]): T[] {
+  const seen = new Set<string>();
+  const out: T[] = [];
+  for (const d of devices) {
+    const id = d.deviceId?.trim() ?? "";
+    if (!id || isVirtualAudioDevice(id) || seen.has(id)) continue;
+    seen.add(id);
+    out.push(d);
+  }
+  return out;
+}
+
+/** Remove o sufixo USB "(xxxx:yyyy)" que o Chromium acrescenta aos rótulos no Windows. */
+function stripUsbId(label: string): string {
+  return label.trim().replace(/\s+\([0-9a-f]{4}:[0-9a-f]{4}\)$/i, "").trim();
+}
+
+function matchConcreteByName<T extends AudioOutputDevice>(concrete: readonly T[], name: string): T | null {
+  const needle = stripUsbId(name).toLowerCase();
+  if (!needle) return null;
+  const exact = concrete.find((d) => {
+    const raw = d.label.trim().toLowerCase();
+    return raw === needle || stripUsbId(raw) === needle;
+  });
+  if (exact) return exact;
+  let best: T | null = null;
+  let bestLen = 0;
+  for (const d of concrete) {
+    const label = stripUsbId(d.label).toLowerCase();
+    if (label.length < 3) continue;
+    if (needle.endsWith(label) || label.endsWith(needle) || label.startsWith(needle) || needle.startsWith(label)) {
+      if (label.length > bestLen) {
+        best = d;
+        bestLen = label.length;
+      }
+    }
+  }
+  return best;
+}
+
+/**
+ * Descobre qual dispositivo físico corresponde ao padrão atual do sistema.
+ * Quando `preferredName` vem direto do Windows (`IMMNotificationClient`), ele
+ * tem prioridade porque o cache do `enumerateDevices()` pode levar alguns
+ * milissegundos para atualizar o rótulo de `"default"`.
+ */
+export function resolveDefaultAudioOutput<T extends AudioOutputDevice>(
+  devices: readonly T[],
+  preferredName?: string,
+): T | null {
+  const concrete = selectableAudioOutputs(devices);
+  if (concrete.length === 0) return null;
+
+  if (preferredName?.trim()) {
+    const matched = matchConcreteByName(concrete, preferredName);
+    if (matched) return matched;
+  }
+
+  const defaultEntry = devices.find((d) => d.deviceId === "default");
+  if (!defaultEntry) return null;
+
+  const defLabel = defaultEntry.label.trim().toLowerCase();
+  if (defLabel) {
+    // No Chromium/Windows o rótulo é "<Padrão/Default> - <Nome do dispositivo>".
+    // Preferimos o casamento mais longo que também bata o groupId.
+    let bestSameGroup: T | null = null;
+    let bestSameGroupLen = 0;
+    let bestAnyGroup: T | null = null;
+    let bestAnyGroupLen = 0;
+    for (const d of concrete) {
+      const label = d.label.trim().toLowerCase();
+      if (!label) continue;
+      if (defLabel === label || defLabel.endsWith(label)) {
+        const sameGroup = Boolean(defaultEntry.groupId && d.groupId === defaultEntry.groupId);
+        if (sameGroup && label.length > bestSameGroupLen) {
+          bestSameGroup = d;
+          bestSameGroupLen = label.length;
+        } else if (label.length > bestAnyGroupLen) {
+          bestAnyGroup = d;
+          bestAnyGroupLen = label.length;
+        }
+      }
+    }
+    if (bestSameGroup) return bestSameGroup;
+    if (bestAnyGroup) return bestAnyGroup;
+  }
+
+  if (defaultEntry.groupId) {
+    const sameGroup = concrete.find((d) => d.groupId === defaultEntry.groupId);
+    if (sameGroup) return sameGroup;
+  }
+
+  return null;
+}
+
+/** Nome amigável da saída padrão atual do sistema (para mostrar na interface). */
+export function defaultAudioOutputLabel(
+  devices: readonly AudioOutputDevice[],
+  preferredName?: string,
+): string | null {
+  const resolved = resolveDefaultAudioOutput(devices, preferredName);
+  if (resolved?.label.trim()) return resolved.label.trim();
+  const hint = preferredName?.trim();
+  if (hint) return hint;
+  const def = devices.find((d) => d.deviceId === "default")?.label.trim() ?? "";
+  if (!def) return null;
+  const dash = def.indexOf(" - ");
+  return dash >= 0 ? def.slice(dash + 3).trim() || def : def;
+}
+
+/**
+ * Qual `sinkId` concreto aplicar na saída de áudio:
+ * - Se a pessoa escolheu um dispositivo e ele está conectado, usa esse `deviceId`.
+ * - Se está em "Padrão do sistema" (ou o escolhido saiu do PC), resolve para o
+ *   `deviceId` físico do padrão atual do Windows (ou `""` se não der para resolver).
+ * Resolver para o `deviceId` físico força o `AudioContext.setSinkId` a trocar
+ * o endpoint WASAPI na hora quando o padrão do Windows muda de X para Y.
+ */
+export function resolveAudioOutputTarget(
+  wanted: string | undefined,
+  devices: readonly AudioOutputDevice[],
+  preferredDefaultName?: string,
+): string {
+  const pref = normalizeAudioOutputPref(wanted);
+  const concrete = selectableAudioOutputs(devices);
+  if (pref && concrete.some((d) => d.deviceId === pref)) return pref;
+  return resolveDefaultAudioOutput(devices, preferredDefaultName)?.deviceId ?? "";
+}
+
 /**
  * O que fazer com a saída de áudio da chamada: ir para a escolhida, voltar ao
  * padrão do sistema (a escolhida saiu do PC com a chamada nela) ou nada.
@@ -139,9 +286,10 @@ export function nextAudioOutput(
   available: readonly string[],
   current: string,
 ): "wanted" | "default" | null {
-  if (!wanted || wanted === "default") return null;
-  if (available.includes(wanted)) return current === wanted ? null : "wanted";
-  return current === wanted ? "default" : null;
+  const pref = normalizeAudioOutputPref(wanted);
+  if (!pref) return current ? "default" : null;
+  if (available.includes(pref)) return current === pref ? null : "wanted";
+  return current === pref ? "default" : null;
 }
 
 /**

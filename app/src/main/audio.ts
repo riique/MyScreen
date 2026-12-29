@@ -19,11 +19,14 @@ type WorkerMessage =
   | { type: "started"; reqId: number }
   | { type: "start-error"; reqId: number; message: string }
   | { type: "error"; message: string }
-  | { type: "level"; level: number; agcDb: number };
+  | { type: "level"; level: number; agcDb: number }
+  | { type: "default-output-changed"; name: string };
 
 let child: UtilityProcess | null = null;
 let probe: Promise<AudioCapabilities> | null = null;
 let owner: WebContents | null = null;
+let outputWatchTarget: WebContents | null = null;
+let lastDefaultOutputName = "";
 let active = false;
 let paused = false;
 let nextReqId = 0;
@@ -64,6 +67,11 @@ function ensureChild(): UtilityProcess {
       if (owner && !owner.isDestroyed()) owner.send("audio:level", { level: msg.level, agcDb: msg.agcDb });
     } else if (msg.type === "error" && owner && !owner.isDestroyed()) {
       owner.send("audio:error", msg.message);
+    } else if (msg.type === "default-output-changed") {
+      lastDefaultOutputName = msg.name;
+      if (outputWatchTarget && !outputWatchTarget.isDestroyed()) {
+        outputWatchTarget.send("audio:default-output-changed", msg.name);
+      }
     }
   });
   proc.on("exit", (code) => {
@@ -75,6 +83,10 @@ function ensureChild(): UtilityProcess {
     lost("O áudio do sistema parou. A tela continua no ar, sem o som do PC.");
   });
   child = proc;
+  if (outputWatchTarget && !outputWatchTarget.isDestroyed() && process.platform === "win32") {
+    const file = nativeModulePath();
+    if (existsSync(file)) proc.postMessage({ type: "watch-output", nativePath: file });
+  }
   return proc;
 }
 
@@ -219,8 +231,22 @@ export function onAudioLevel(fn: (level: AudioLevel) => void): () => void {
   return () => levelListeners.delete(fn);
 }
 
+export function defaultAudioOutputName(): string {
+  return lastDefaultOutputName;
+}
+
+export function watchDefaultAudioOutput(target: WebContents): void {
+  outputWatchTarget = target;
+  if (process.platform !== "win32") return;
+  const file = nativeModulePath();
+  if (!existsSync(file)) return;
+  ensureChild().postMessage({ type: "watch-output", nativePath: file });
+}
+
 export function shutdownAudio(): void {
+  outputWatchTarget = null;
   stopAudio();
+  child?.postMessage({ type: "unwatch-output" });
   child?.kill();
   child = null;
 }

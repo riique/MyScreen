@@ -3,9 +3,15 @@ import {
   bestGridTile,
   bestSplitColumns,
   DEFAULT_MEDIA_PREFS,
+  defaultAudioOutputLabel,
   hwndFromSourceId,
+  nextAudioOutput,
+  normalizeAudioOutputPref,
   parseMediaPrefs,
+  resolveAudioOutputTarget,
+  resolveDefaultAudioOutput,
   screenBitrate,
+  selectableAudioOutputs,
 } from "@shared/media";
 
 describe("screenBitrate", () => {
@@ -59,5 +65,95 @@ describe("preferências de mídia", () => {
     expect(parseMediaPrefs(null)).toEqual(DEFAULT_MEDIA_PREFS);
     expect(parseMediaPrefs([1, 2])).toEqual(DEFAULT_MEDIA_PREFS);
     expect(parseMediaPrefs({ audioInputId: "x".repeat(300) })).toEqual(DEFAULT_MEDIA_PREFS);
+  });
+});
+
+describe("saída de áudio (alto-falante)", () => {
+  const speakers = { deviceId: "spk-1", groupId: "g-realtek", label: "Alto-falantes (Realtek Audio)" };
+  const headset = { deviceId: "hp-2", groupId: "g-hyperx", label: "Fone de ouvido (HyperX Cloud)" };
+  const frontJack = { deviceId: "front-3", groupId: "g-realtek", label: "Fones frontais (Realtek Audio)" };
+
+  it("filtra entradas virtuais, vazias e duplicadas", () => {
+    const raw = [
+      { deviceId: "default", groupId: "g-realtek", label: "Padrão - Alto-falantes (Realtek Audio)" },
+      { deviceId: "communications", groupId: "g-realtek", label: "Comunicações - Alto-falantes (Realtek Audio)" },
+      { deviceId: "", groupId: "", label: "" },
+      speakers,
+      headset,
+      speakers,
+    ];
+    expect(selectableAudioOutputs(raw)).toEqual([speakers, headset]);
+  });
+
+  it("normaliza vazio e 'default' como padrão do sistema", () => {
+    expect(normalizeAudioOutputPref(undefined)).toBe("");
+    expect(normalizeAudioOutputPref("")).toBe("");
+    expect(normalizeAudioOutputPref("default")).toBe("");
+    expect(normalizeAudioOutputPref("hp-2")).toBe("hp-2");
+  });
+
+  it("resolve o dispositivo físico do padrão mesmo com dois aparelhos no mesmo groupId", () => {
+    const list = [
+      { deviceId: "default", groupId: "g-realtek", label: "Padrão - Fones frontais (Realtek Audio)" },
+      speakers,
+      frontJack,
+      headset,
+    ];
+    expect(resolveDefaultAudioOutput(list)?.deviceId).toBe("front-3");
+    expect(defaultAudioOutputLabel(list)).toBe("Fones frontais (Realtek Audio)");
+  });
+
+  it("acompanha na hora quando o Windows muda o padrão de X para Y, mesmo antes do Chromium atualizar o rótulo 'default'", () => {
+    // O Chromium ainda mostra 'default' apontando para os alto-falantes, mas o Windows já avisou que o padrão virou o fone.
+    const staleList = [
+      { deviceId: "default", groupId: "g-realtek", label: "Padrão - Alto-falantes (Realtek Audio)" },
+      speakers,
+      headset,
+    ];
+    expect(resolveAudioOutputTarget("", staleList)).toBe("spk-1");
+    expect(resolveAudioOutputTarget("", staleList, "Fone de ouvido (HyperX Cloud)")).toBe("hp-2");
+    expect(resolveAudioOutputTarget("default", staleList, "Fone de ouvido (HyperX Cloud)")).toBe("hp-2");
+    expect(defaultAudioOutputLabel(staleList, "Fone de ouvido (HyperX Cloud)")).toBe("Fone de ouvido (HyperX Cloud)");
+  });
+
+  it("casa dispositivos USB cujo rótulo no Chromium termina com (VID:PID)", () => {
+    const usbHeadset = {
+      deviceId: "g733-id",
+      groupId: "g-usb",
+      label: "Logitech G733 (Logitech G733 Gaming Headset) (046d:0afe)",
+    };
+    const list = [
+      { deviceId: "default", groupId: "g-realtek", label: "Default - Alto-falantes (Realtek Audio)" },
+      speakers,
+      usbHeadset,
+    ];
+    // O WASAPI devolve o nome amigável sem "(046d:0afe)".
+    expect(resolveAudioOutputTarget("", list, "Logitech G733 (Logitech G733 Gaming Headset)")).toBe("g733-id");
+  });
+
+  it("mantém o alto-falante escolhido mesmo se o padrão do Windows mudar, e cai no padrão se ele for desconectado", () => {
+    const both = [
+      { deviceId: "default", groupId: "g-realtek", label: "Padrão - Alto-falantes (Realtek Audio)" },
+      speakers,
+      headset,
+    ];
+    expect(resolveAudioOutputTarget("hp-2", both)).toBe("hp-2");
+
+    // Desplugou o fone: cai automaticamente nos alto-falantes (padrão atual).
+    const onlySpeakers = [
+      { deviceId: "default", groupId: "g-realtek", label: "Padrão - Alto-falantes (Realtek Audio)" },
+      speakers,
+    ];
+    expect(resolveAudioOutputTarget("hp-2", onlySpeakers)).toBe("spk-1");
+
+    // Plugou o fone de volta: volta para o fone escolhido.
+    expect(resolveAudioOutputTarget("hp-2", both)).toBe("hp-2");
+  });
+
+  it("nextAudioOutput volta ao padrão quando o usuário limpa a escolha", () => {
+    expect(nextAudioOutput("", ["spk-1"], "spk-1")).toBe("default");
+    expect(nextAudioOutput("", ["spk-1"], "")).toBeNull();
+    expect(nextAudioOutput("hp-2", ["spk-1", "hp-2"], "spk-1")).toBe("wanted");
+    expect(nextAudioOutput("hp-2", ["spk-1"], "hp-2")).toBe("default");
   });
 });

@@ -28,7 +28,6 @@ import {
   VideoPreset,
   VideoPresets,
   VideoQuality,
-  supportsAudioOutputSelection,
   type LocalTrackPublication,
   type Participant,
   type RemoteParticipant,
@@ -48,7 +47,8 @@ import {
   SCREEN_BITRATE,
   SCREEN_LOW_LAYER,
   mobileAudioDevice,
-  nextAudioOutput,
+  normalizeAudioOutputPref,
+  resolveAudioOutputTarget,
   screenBitrate,
   type MediaPrefs,
   type ScreenResolution,
@@ -65,6 +65,7 @@ import {
   screenKey,
   type ShareScreensInfo,
 } from "@shared/shareScreens";
+import { AudioOutputControl } from "./AudioOutputControl";
 import { ChatSidebar } from "./ChatSidebar";
 import { useRoomChat } from "./useRoomChat";
 import { MediaControls } from "./MediaControls";
@@ -89,7 +90,7 @@ import { formatElapsed } from "@shared/recording";
 import { RecordDialog, useNow, type RecordOption } from "./recording/RecordDialog";
 import { SoundboardControl } from "./soundboard/SoundboardControl";
 import { useSoundboard } from "./soundboard/useSoundboard";
-import { useCallSounds } from "./callSounds";
+import { syncCallSoundsSink, useCallSounds } from "./callSounds";
 import { useLeftShares, type LeftShares } from "./useLeftShares";
 import { useRecording } from "./recording/useRecording";
 import { writeMediaPrefs } from "@/lib/storage";
@@ -128,6 +129,12 @@ import {
   type DropTarget,
   type Zoom,
 } from "@/lib/stageLayout";
+import {
+  applyRoomAudioOutput,
+  enumerateAudioOutputs,
+  getRoomAudioContext,
+  supportsAudioOutputChange,
+} from "@/lib/audioOutput";
 import { probeEncoders } from "@/lib/codecProbe";
 import { VideoDemand, wantForWidth, type Want } from "@/lib/videoDemand";
 import { isWindowVisible, useWindowVisible } from "@/lib/windowVisible";
@@ -192,9 +199,10 @@ export interface ConferenceRoomProps {
   initialVideoEnabled?: boolean;
   initialAudioDeviceId?: string;
   initialVideoDeviceId?: string;
+  initialAudioOutputId?: string;
   /** Aprimoramentos do microfone e saída de áudio salvos da última vez. */
   mediaPrefs?: MediaPrefs;
-  /** A pessoa mudou microfone ou câmera na chamada: é assim que ela volta se a conexão cair. */
+  /** A pessoa mudou microfone, câmera ou alto-falante na chamada: volta assim se a conexão cair. */
   onMediaChange?: (patch: MediaIntent) => void;
   onLeave: () => void;
   onReconnect: () => void;
@@ -205,6 +213,7 @@ type MediaIntent = {
   videoEnabled?: boolean;
   audioDeviceId?: string;
   videoDeviceId?: string;
+  audioOutputId?: string;
 };
 
 /**
@@ -241,6 +250,7 @@ export function ConferenceRoom({
   initialVideoEnabled = true,
   initialAudioDeviceId,
   initialVideoDeviceId,
+  initialAudioOutputId,
   mediaPrefs = DEFAULT_MEDIA_PREFS,
   onMediaChange,
   onLeave,
@@ -249,6 +259,7 @@ export function ConferenceRoom({
   const [fatalError, setFatalError] = useState<string | null>(null);
   // Uma saída pedida pelo usuário não é queda de conexão.
   const userInitiatedLeave = useRef(false);
+  const effectiveAudioOutputId = normalizeAudioOutputPref(initialAudioOutputId ?? mediaPrefs.audioOutputId);
 
   function handleOnError(error: Error) {
     console.error("LiveKit Room disconnected:", error);
@@ -300,7 +311,7 @@ export function ConferenceRoom({
           dynacast: true,
           webAudioMix: true,
           stopLocalTrackOnUnpublish: true,
-          ...(mediaPrefs.audioOutputId ? { audioOutput: { deviceId: mediaPrefs.audioOutputId } } : {}),
+          ...(effectiveAudioOutputId ? { audioOutput: { deviceId: effectiveAudioOutputId } } : {}),
           videoCaptureDefaults: { resolution: MOBILE ? MOBILE_CAMERA : VideoPresets.h720.resolution },
           publishDefaults: {
             videoEncoding: MOBILE
@@ -331,6 +342,7 @@ export function ConferenceRoom({
           mediaPrefs={mediaPrefs}
           initialAudioDeviceId={initialAudioDeviceId}
           initialVideoDeviceId={initialVideoDeviceId}
+          initialAudioOutputId={effectiveAudioOutputId || undefined}
         />
       </LiveKitRoom>
 
@@ -371,6 +383,7 @@ export function ConferenceStage({
   mediaPrefs,
   initialAudioDeviceId,
   initialVideoDeviceId,
+  initialAudioOutputId,
 }: {
   roomId: string;
   token: string;
@@ -379,6 +392,7 @@ export function ConferenceStage({
   mediaPrefs: MediaPrefs;
   initialAudioDeviceId?: string;
   initialVideoDeviceId?: string;
+  initialAudioOutputId?: string;
 }) {
   const platform = usePlatform();
   const room = useRoomContext();
@@ -404,7 +418,7 @@ export function ConferenceStage({
       autoGainControl: mediaPrefs.autoGainControl,
       audioInputId: initialAudioDeviceId,
       videoInputId: initialVideoDeviceId,
-      audioOutputId: mediaPrefs.audioOutputId || undefined,
+      audioOutputId: normalizeAudioOutputPref(initialAudioOutputId ?? mediaPrefs.audioOutputId) || undefined,
     };
   });
   // Espelho síncrono: dois ajustes seguidos não podem partir do mesmo estado velho.
@@ -516,6 +530,10 @@ export function ConferenceStage({
     videoInputs: [] as MediaDeviceInfo[],
     audioOutputs: [] as MediaDeviceInfo[],
   });
+  const [nativeDefaultOutputHint, setNativeDefaultOutputHint] = useState<string | undefined>(undefined);
+  const nativeDefaultOutputHintRef = useRef<string | undefined>(undefined);
+  nativeDefaultOutputHintRef.current = nativeDefaultOutputHint;
+  const outputSyncChain = useRef<Promise<void>>(Promise.resolve());
 
   useEffect(() => {
     void platform.audioCapabilities().then(setAudioCaps);
@@ -585,37 +603,115 @@ export function ConferenceStage({
   }, [settings]);
 
   /**
-   * Põe a chamada na saída escolhida. O SDK aplica a saída salva ao criar a
-   * Room, antes de existir o AudioContext por onde as vozes saem: sem isto elas
-   * tocam no padrão do Windows até alguém mexer nas configurações. Roda de novo
-   * quando um aparelho entra ou sai do PC.
+   * Mantém a chamada na saída certa:
+   * - Se a pessoa escolheu um alto-falante conectado, fica nele.
+   * - Se está em "Padrão do sistema" (ou o escolhido saiu do PC), resolve para
+   *   o `deviceId` físico do padrão atual do Windows e aplica no AudioContext e
+   *   nos `<audio>` — assim, trocar o alto-falante do Windows de X para Y move
+   *   a chamada na hora, sem reiniciar o app.
    */
-  const syncAudioOutput = useCallback(async () => {
-    try {
-      const context = (room as unknown as { audioContext?: AudioContext & { sinkId?: unknown } }).audioContext;
-      if (!context) return;
-      const outputs = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === "audiooutput");
-      const wanted = settingsRef.current.audioOutputId;
-      const current = typeof context.sinkId === "string" ? context.sinkId : "";
-      const next = nextAudioOutput(
-        wanted,
-        outputs.map((d) => d.deviceId),
-        current,
-      );
-      if (next) await room.switchActiveDevice("audiooutput", next === "wanted" && wanted ? wanted : "default");
-    } catch (error) {
-      console.error("Não foi possível usar a saída de áudio escolhida:", error);
-    }
-  }, [room]);
+  const syncAudioOutput = useCallback(
+    (preferredDefaultName?: string) => {
+      if (!supportsAudioOutputChange()) return Promise.resolve();
+      const job = outputSyncChain.current.then(async () => {
+        try {
+          const outputs = await enumerateAudioOutputs();
+          const hint = preferredDefaultName !== undefined ? preferredDefaultName : nativeDefaultOutputHintRef.current;
+          const target = resolveAudioOutputTarget(
+            settingsRef.current.audioOutputId,
+            outputs,
+            hint,
+          );
+          const ctx = getRoomAudioContext(room);
+          const currentCtxSink = typeof ctx?.sinkId === "string" ? ctx.sinkId : "";
+          const currentRoomSink = room.getActiveDevice("audiooutput") ?? "";
+
+          if (ctx) {
+            if (currentCtxSink !== target || currentRoomSink !== target) {
+              await applyRoomAudioOutput(room, target);
+              syncCallSoundsSink(target);
+            }
+          } else if (target && currentRoomSink !== target) {
+            await applyRoomAudioOutput(room, target);
+            syncCallSoundsSink(target);
+          }
+        } catch (error) {
+          console.error("Não foi possível atualizar a saída de áudio:", error);
+        }
+      });
+      outputSyncChain.current = job.catch(() => {});
+      return job;
+    },
+    [room],
+  );
 
   useEffect(() => {
-    const sync = () => void syncAudioOutput();
-    if (room.state === ConnectionState.Connected) sync();
-    room.on(RoomEvent.Connected, sync).on(RoomEvent.MediaDevicesChanged, sync);
-    return () => {
-      room.off(RoomEvent.Connected, sync).off(RoomEvent.MediaDevicesChanged, sync);
+    if (!supportsAudioOutputChange()) return;
+    let alive = true;
+    const timers: ReturnType<typeof setTimeout>[] = [];
+    const clearTimers = () => {
+      while (timers.length > 0) clearTimeout(timers.pop());
     };
-  }, [room, syncAudioOutput]);
+    const sync = (hint?: string) => {
+      void loadDevices();
+      void syncAudioOutput(hint);
+    };
+    const onRoomSync = () => sync();
+    const onAudioTrackSubscribed = (track: RemoteTrack) => {
+      if (track.kind === Track.Kind.Audio) void syncAudioOutput();
+    };
+    const onDeviceChange = () => {
+      sync();
+      timers.push(setTimeout(() => sync(), 200));
+    };
+    const onFocus = () => {
+      void syncAudioOutput();
+    };
+
+    void window.myscreen.audio.defaultOutputName().then((name) => {
+      if (!alive) return;
+      if (name) {
+        nativeDefaultOutputHintRef.current = name;
+        setNativeDefaultOutputHint(name);
+      }
+      if (room.state === ConnectionState.Connected) sync(name || undefined);
+    }).catch(() => {
+      if (alive && room.state === ConnectionState.Connected) sync();
+    });
+
+    room
+      .on(RoomEvent.Connected, onRoomSync)
+      .on(RoomEvent.AudioPlaybackStatusChanged, onRoomSync)
+      .on(RoomEvent.MediaDevicesChanged, onRoomSync)
+      .on(RoomEvent.TrackSubscribed, onAudioTrackSubscribed);
+    navigator.mediaDevices?.addEventListener?.("devicechange", onDeviceChange);
+    window.addEventListener("focus", onFocus);
+
+    const offNative = window.myscreen.audio.onDefaultOutputChanged((name) => {
+      const hint = name || undefined;
+      nativeDefaultOutputHintRef.current = hint;
+      setNativeDefaultOutputHint(hint);
+      sync(hint);
+      clearTimers();
+      timers.push(
+        setTimeout(() => sync(hint), 180),
+        setTimeout(() => sync(hint), 550),
+      );
+    });
+
+    return () => {
+      alive = false;
+      clearTimers();
+      room
+        .off(RoomEvent.Connected, onRoomSync)
+        .off(RoomEvent.AudioPlaybackStatusChanged, onRoomSync)
+        .off(RoomEvent.MediaDevicesChanged, onRoomSync)
+        .off(RoomEvent.TrackSubscribed, onAudioTrackSubscribed);
+      navigator.mediaDevices?.removeEventListener?.("devicechange", onDeviceChange);
+      window.removeEventListener("focus", onFocus);
+      offNative();
+    };
+  }, [room, syncAudioOutput, loadDevices]);
 
   // No Android o som sai pelo par do microfone escolhido, e quem cuida disso é o app.
   const pickedAudio = mobileAudioDevice(devices.audioInputs.find((d) => d.deviceId === settings.audioInputId)?.label);
@@ -1179,11 +1275,17 @@ export function ConferenceStage({
         }
       }
       if (patch.audioOutputId !== undefined || "audioOutputId" in patch) {
-        if (supportsAudioOutputSelection() || "setSinkId" in AudioContext.prototype) {
+        const wanted = normalizeAudioOutputPref(patch.audioOutputId);
+        next.audioOutputId = wanted || undefined;
+        if (supportsAudioOutputChange()) {
           try {
-            await room.switchActiveDevice("audiooutput", patch.audioOutputId ?? "default");
+            const outputs = await enumerateAudioOutputs();
+            const target = resolveAudioOutputTarget(wanted, outputs, nativeDefaultOutputHintRef.current);
+            await applyRoomAudioOutput(room, target);
+            syncCallSoundsSink(target);
           } catch (error) {
             console.error("Erro ao trocar a saída de áudio:", error);
+            setControlError("Não foi possível trocar o alto-falante agora. Confira se o dispositivo está ligado.");
             rollback();
             return;
           }
@@ -1203,6 +1305,7 @@ export function ConferenceStage({
       onMediaChangeRef.current?.({
         audioDeviceId: next.audioInputId || undefined,
         videoDeviceId: next.videoInputId || undefined,
+        audioOutputId: next.audioOutputId || undefined,
       });
     },
     [localParticipant, room],
@@ -1982,6 +2085,18 @@ export function ConferenceStage({
             }}
             onLeave={handleLeave}
             onFlipCamera={MOBILE && isCamOn && devices.videoInputs.length > 1 ? flipCamera : undefined}
+            outputControl={
+              supportsAudioOutputChange() ? (
+                <AudioOutputControl
+                  devices={devices.audioOutputs}
+                  selectedId={settings.audioOutputId}
+                  defaultHint={nativeDefaultOutputHint}
+                  onOpen={() => void loadDevices()}
+                  onSelect={(audioOutputId) => void applyMediaSettings({ audioOutputId })}
+                  onOpenSettings={() => setIsSettingsOpen(true)}
+                />
+              ) : undefined
+            }
             shareExtra={
               <>
                 {focusTiles
@@ -2128,6 +2243,7 @@ export function ConferenceStage({
         settings={settings}
         onApply={applyMediaSettings}
         devices={devices}
+        defaultOutputHint={nativeDefaultOutputHint}
       />
 
       {themeTarget ? (

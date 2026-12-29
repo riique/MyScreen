@@ -1,8 +1,16 @@
 
 import { MOBILE, SYSTEM_NAME } from "@/lib/device";
+import { Volume2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { mobileAudioInputs, type ScreenResolution } from "@shared/media";
+import {
+  defaultAudioOutputLabel,
+  mobileAudioInputs,
+  normalizeAudioOutputPref,
+  selectableAudioOutputs,
+  type ScreenResolution,
+} from "@shared/media";
 import { CheckCell, Field, inputClass } from "@/components/sheet";
+import { playCallCue } from "./callSounds";
 
 const TITLE_ID = "settings-modal-title";
 const DESCRIPTION_ID = "settings-modal-desc";
@@ -34,6 +42,7 @@ interface SettingsModalProps {
   settings: MediaSettings;
   onApply: (patch: Partial<MediaSettings>) => void;
   devices: DeviceSet;
+  defaultOutputHint?: string;
 }
 
 /**
@@ -53,6 +62,7 @@ export function SettingsModal({
   settings,
   onApply,
   devices,
+  defaultOutputHint,
 }: SettingsModalProps) {
   const [mounted, setMounted] = useState(false);
   const [canSelectAudioOutput, setCanSelectAudioOutput] = useState(false);
@@ -218,15 +228,15 @@ export function SettingsModal({
                 emptyMessage={`Nenhuma câmera listada. Confira se o ${SYSTEM_NAME} libera a câmera para o MyScreen.`}
               />
               {canSelectAudioOutput ? (
-                <DeviceSelect
-                  id="set-out"
-                  label="Saída de áudio (alto-falante)"
-                  devices={devices.audioOutputs}
-                  fallback="Padrão do sistema"
-                  selectedId={settings.audioOutputId}
-                  onSelect={(audioOutputId) => onApply({ audioOutputId })}
-                  emptyMessage={`Nenhum alto-falante listado. Confira o som do ${SYSTEM_NAME}.`}
-                />
+                <div className="sm:col-span-2">
+                  <OutputDeviceSelect
+                    id="set-out"
+                    devices={devices.audioOutputs}
+                    defaultHint={defaultOutputHint}
+                    selectedId={settings.audioOutputId}
+                    onSelect={(audioOutputId) => onApply({ audioOutputId })}
+                  />
+                </div>
               ) : null}
             </div>
           </div>
@@ -295,6 +305,62 @@ function DeviceSelect({
           {emptyMessage}
         </p>
       ) : null}
+    </Field>
+  );
+}
+
+function OutputDeviceSelect({
+  id,
+  devices,
+  defaultHint,
+  selectedId,
+  onSelect,
+}: {
+  id: string;
+  devices: MediaDeviceInfo[];
+  defaultHint?: string;
+  selectedId?: string;
+  onSelect: (deviceId: string | undefined) => void;
+}) {
+  const selectable = selectableAudioOutputs(devices);
+  const pref = normalizeAudioOutputPref(selectedId);
+  const activeValue = pref && selectable.some((d) => d.deviceId === pref) ? pref : "";
+  const defaultName = defaultAudioOutputLabel(devices, defaultHint);
+  const defaultOptionLabel = defaultName ? `Padrão do sistema (${defaultName})` : "Padrão do sistema";
+
+  return (
+    <Field
+      label="Saída de áudio (alto-falante)"
+      htmlFor={id}
+      hint={
+        selectable.length === 0
+          ? `Nenhum alto-falante listado. Confira o som do ${SYSTEM_NAME}.`
+          : "Em “Padrão do sistema”, o MyScreen troca automaticamente quando você muda o alto-falante no Windows."
+      }
+    >
+      <div className="flex gap-2">
+        <select
+          id={id}
+          value={activeValue}
+          onChange={(e) => onSelect(e.target.value === "" ? undefined : e.target.value)}
+          className={`${inputClass} min-w-0 flex-1`}
+        >
+          <option value="">{defaultOptionLabel}</option>
+          {selectable.map((d) => (
+            <option key={d.deviceId} value={d.deviceId}>
+              {d.label || `Alto-falante (${d.deviceId.slice(0, 5)})`}
+            </option>
+          ))}
+        </select>
+        <button
+          type="button"
+          onClick={() => void playCallCue("join", activeValue || undefined, defaultHint)}
+          className="inline-flex shrink-0 items-center gap-1.5 border border-rule-2 px-3 text-[0.8125rem] font-medium text-ink transition-colors hover:bg-band [border-radius:var(--radius-cell)]"
+        >
+          <Volume2 size={14} strokeWidth={1.75} aria-hidden className="text-ink-2" />
+          Testar
+        </button>
+      </div>
     </Field>
   );
 }

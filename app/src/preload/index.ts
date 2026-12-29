@@ -68,6 +68,8 @@ const bridge: DesktopBridge = {
     onLevel: (cb) => subscribe("audio:level", cb),
     onLost: (cb) => subscribe("audio:lost", cb),
     onError: (cb) => subscribe("audio:error", cb),
+    defaultOutputName: () => ipcRenderer.invoke("audio:defaultOutputName"),
+    onDefaultOutputChanged: (cb) => subscribe("audio:default-output-changed", cb),
   },
   room: {
     setState: (state) => ipcRenderer.send("room:setState", state),

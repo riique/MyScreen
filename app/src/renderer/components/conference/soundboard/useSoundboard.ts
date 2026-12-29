@@ -8,6 +8,7 @@ import {
   type Room,
 } from "livekit-client";
 import type { SoundInfo } from "@shared/ipc";
+import { applyAudioContextSink, resolveSinkForContext, type SinkAudioContext } from "@/lib/audioOutput";
 import { SizedCache } from "@/lib/sizedCache";
 
 /** Nome da trilha no SFU: quem grava ou lista trilhas reconhece o áudio por ela. */
@@ -142,14 +143,24 @@ export function useSoundboard(room: Room, roomToken: string): SoundboardState {
       ctxRef.current = ctx;
     }
     // O eco local sai pelo mesmo alto-falante da chamada.
-    const sink = room.getActiveDevice("audiooutput");
-    const targetSink = !sink || sink === "default" ? "" : sink;
-    const withSink = ctx as AudioContext & { sinkId?: string; setSinkId?: (id: string) => Promise<void> };
-    if (withSink.setSinkId && (withSink.sinkId ?? "") !== targetSink) {
-      await withSink.setSinkId(targetSink).catch(() => {});
-    }
+    const targetSink = await resolveSinkForContext(room.getActiveDevice("audiooutput"));
+    await applyAudioContextSink(ctx as SinkAudioContext, targetSink).catch(() => {});
     if (ctx.state === "suspended") await ctx.resume();
     return ctx;
+  }, [room]);
+
+  // Se o alto-falante mudar com um áudio tocando, o eco local acompanha na hora.
+  useEffect(() => {
+    const onActiveDevice = (kind: MediaDeviceKind, deviceId: string) => {
+      if (kind !== "audiooutput" || !ctxRef.current) return;
+      void resolveSinkForContext(deviceId)
+        .then((target) => applyAudioContextSink(ctxRef.current as SinkAudioContext | undefined, target))
+        .catch(() => {});
+    };
+    room.on(RoomEvent.ActiveDeviceChanged, onActiveDevice);
+    return () => {
+      room.off(RoomEvent.ActiveDeviceChanged, onActiveDevice);
+    };
   }, [room]);
 
   /** Espera alguém assinar a trilha nova, até SUBSCRIBE_WAIT_MS. Sala vazia: não espera. */

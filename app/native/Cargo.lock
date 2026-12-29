@@ -171,6 +171,7 @@ dependencies = [
  "sysinfo",
  "wasapi",
  "windows",
+ "windows-core",
  "windows-sys",
 ]
 

@@ -1,5 +1,5 @@
 import { app, dialog, type BrowserWindow } from "electron";
-import { shutdownAudio, stopAudio } from "./audio";
+import { shutdownAudio, stopAudio, watchDefaultAudioOutput } from "./audio";
 import { installDisplayMediaHandler } from "./capture";
 import {
   createTray,
@@ -137,6 +137,7 @@ if (inputHelper) {
     logRenderer(win.webContents);
     recoverFromCrashes(win);
     watchMainWindow(win);
+    watchDefaultAudioOutput(win.webContents);
     win.on("close", (event) => {
       if (quitting) return;
       event.preventDefault();
